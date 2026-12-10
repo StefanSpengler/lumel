@@ -64,13 +64,15 @@ fn a_queue_is_made_and_let_go_of_only_while_no_resource_is() {
 fn a_resource_is_made_and_let_go_of_only_while_no_queue_is() {
     let Some(device) = card() else { return };
     let old = buffer(&device);
-    // This thread is making or letting go of a queue: the resources wait for it.
-    let (left, (made, gone)) = while_held(true, move || {
-        let new = buffer(&device);
-        let made = Instant::now();
-        drop((new, old));
-        (made, Instant::now())
+    // This thread is making or letting go of a queue: the resources wait for it, let go and made.
+    let (left, gone) = while_held(true, move || {
+        drop(old);
+        Instant::now()
+    });
+    assert!(gone > left, "a resource was let go of while a queue was");
+    let (left, made) = while_held(true, move || {
+        let _new = buffer(&device);
+        Instant::now()
     });
     assert!(made > left, "a resource was made while a queue was");
-    assert!(gone > left, "a resource was let go of while a queue was");
 }
