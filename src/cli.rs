@@ -118,7 +118,8 @@ options:
                       (and --film)
   --cpu               window: draw on the processor instead of the graphics card
   --software          draw with WARP, Windows' software graphics driver (implies --gpu)
-  --d3d12             the same as --gpu
+  --d3d12             the same as --gpu; the window starts on Direct3D 12 whatever the scene's
+                      `renderer` says
   --ray-shadows       window, shot, bench and soak: trace the sun's shadow with the card's ray tracing
                       whatever the scene says (`sun-shadow-rays`; implies --gpu; `lumel gpu`
                       says if this PC can)
@@ -300,6 +301,8 @@ pub struct Cli {
     /// `--vulkan`: draw on the graphics card through Vulkan (implies `--gpu`; with
     /// `--ray-shadows`, Vulkan traces them).
     pub vulkan: bool,
+    /// `--d3d12`: `--gpu`, and the window starts on Direct3D 12 whatever the scene says.
+    pub d3d12: bool,
 }
 
 /// `--text` and its options, checked: the font is a path, loaded later.
@@ -370,6 +373,7 @@ impl Default for Cli {
             route: None,
             ray_shadows: false,
             vulkan: false,
+            d3d12: false,
         }
     }
 }
@@ -550,6 +554,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
             }
             "--gpu" | "--software" | "--cpu" | "--d3d12" | "--ray-shadows" | "--vulkan" => {
                 cli.vulkan |= arg == "--vulkan";
+                cli.d3d12 |= arg == "--d3d12";
                 cli.ray_shadows |= arg == "--ray-shadows";
                 let wanted = match arg.as_str() {
                     "--cpu" => Backend::Cpu,
@@ -704,6 +709,9 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
             || cli.backend == Some(Backend::Gpu { software: true }))
     {
         return Err("--vulkan only works with shot, bench, soak and the window for now, on the graphics card".into());
+    }
+    if cli.vulkan && cli.d3d12 {
+        return Err("--vulkan and --d3d12 each name the renderer: give one".into());
     }
     if cli.edit.is_some() && !matches!(cli.command, Command::Shot { .. } | Command::Bench) {
         return Err("--edit only works with shot and bench (the studio's window is `lumel edit`)".into());

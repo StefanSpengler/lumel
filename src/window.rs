@@ -25,8 +25,8 @@
 //! (present reports occluded), it sleeps 16 ms between frames. The scene's
 //! live-reload poll is in this loop, never in the step.
 //!
-//! The renderer: the scene's `renderer` (Direct3D 12 or Vulkan; `--vulkan` wins
-//! at the start, and the property then says vulkan; one that can't start
+//! The renderer: the scene's `renderer` (Direct3D 12 or Vulkan; `--vulkan` or `--d3d12` wins
+//! at the start, and the property then names it; one that can't start
 //! gives way to the other). When it changes, after the steps and before the frame, the
 //! window switches (`card_switch`): the world is not touched, the old
 //! renderer keeps drawing if the new one can't start, and the property says
@@ -160,7 +160,7 @@ pub fn run(
     let mut settings = cpu.settings;
     settings.antialias &= game.take_antialias().unwrap_or(true);
     // `--vulkan` (with `--ray-shadows`, Vulkan traces them), else the scene's.
-    let mut kind = first_renderer(&mut game, cli.vulkan.then_some(Kind::Vulkan));
+    let mut kind = first_renderer(&mut game, renderer_flag(cli));
     let size = (width.max(1), height.max(1));
     // SAFETY (both): `window` outlives the renderer: `run_on` drops the renderer before returning.
     let gpu = match unsafe { opener.for_window(kind, window.hwnd(), size, settings) } {
@@ -187,7 +187,12 @@ struct Start {
     gpu: (Box<dyn WindowCard>, Kind, Opener),
 }
 
-/// The renderer the window starts on: the command line's (`--vulkan`), else the scene's `renderer`, which then names it (scripts
+/// The renderer the command line names (`--vulkan`, `--d3d12`), which wins over the scene's.
+fn renderer_flag(cli: &Cli) -> Option<Kind> {
+    [(cli.vulkan, Kind::Vulkan), (cli.d3d12, Kind::D3d12)].into_iter().find(|f| f.0).map(|f| f.1)
+}
+
+/// The renderer the window starts on: the command line's ([`renderer_flag`]), else the scene's `renderer`, which then names it (scripts
 /// read what draws, and the scene's own value set again is a change that switches).
 fn first_renderer(game: &mut Game, flag: Option<Kind>) -> Kind {
     let scene = WindowOptions::of(game).renderer;
@@ -1340,6 +1345,22 @@ mod tests {
         assert!(plain.scene_props().is_none(), "the property was left as the file has it");
         // A renderer that can't start gives way to the other.
         assert_eq!((Kind::D3d12.other(), Kind::Vulkan.other()), (Kind::Vulkan, Kind::D3d12));
+    }
+
+    #[test]
+    fn the_command_lines_renderer_wins_over_the_scenes() {
+        use lumel::control::command::{SceneValue, Value};
+        let cli = |args: &str| crate::cli::parse_os(args.split_whitespace().map(Into::into)).unwrap();
+        let vulkan_scene = || {
+            let scene_file = lumel::scene_file::parse("lumel scene 1\nrenderer vulkan\n").0;
+            Game::from_scene_file(&scene_file, std::path::Path::new(".")).unwrap()
+        };
+        let mut game = vulkan_scene();
+        assert_eq!(first_renderer(&mut game, renderer_flag(&cli("--d3d12"))), Kind::D3d12, "--d3d12 wins");
+        assert_eq!(game.scene_property(SceneValue::Renderer), Value::Name("d3d12".into()));
+        assert_eq!(first_renderer(&mut vulkan_scene(), renderer_flag(&cli("--gpu"))), Kind::Vulkan, "--gpu names none");
+        assert_eq!(first_renderer(&mut vulkan_scene(), renderer_flag(&cli("--vulkan"))), Kind::Vulkan);
+        assert!(crate::cli::parse_os(["--vulkan", "--d3d12"].map(Into::into)).is_err(), "one renderer at a time");
     }
 
     #[test]
