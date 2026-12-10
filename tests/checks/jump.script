@@ -1,0 +1,8 @@
+-- The pad in jump.scene: touching it raises the jump to 3 m and turns the
+-- pad and the ledge ahead green.
+
+function on_touched(object, other)
+  set_scene("player_jump_height", 3)
+  object.color = vec(0.35, 0.9, 0.45)
+  find("ledge").color = vec(0.35, 0.9, 0.45)
+end

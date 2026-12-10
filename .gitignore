@@ -5,5 +5,7 @@
 !/scenes/*.png
 !/tests/jpeg/*.png
 !/scenes/showcase/*.png
+# What saved play-through checks keep (lumel help replay).
+!/tests/checks/*/*.png
 # Copies of a scene the window saves when a reload ends a recording.
 *-rec-[0-9]*.scene

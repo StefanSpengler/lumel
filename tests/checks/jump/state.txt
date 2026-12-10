@@ -1,0 +1,702 @@
+# What this check showed: each frame's state fields that changed, and each frame's picture hash.
+# lumel replay FILE --accept (or lumel checks --accept) rewrites it.
+size 320 180
+frame 0
+player.position	0 1.601 8
+player.turn	0 0
+player.time	1
+player.mode	walk
+player.velocity	0 0 0
+player.ground	air
+settings.view	lit true true false
+world.steps	0
+world.score	0
+world.scene	jump
+floor.position	0 -0.5 5
+floor.rotation	0 0 0
+floor.scale	8 1 14
+pad.position	0 0.025 4
+pad.rotation	0 0 0
+pad.scale	2 0.05 2
+ledge.position	0 1.2 -5
+ledge.rotation	0 0 0
+ledge.scale	8 2.4 6
+frame 1
+player.time	1.0166667
+player.ground	floor
+world.steps	1
+frame 2
+player.time	1.0333333
+world.steps	2
+frame 3
+player.position	0 1.601 7.991667
+player.time	1.05
+player.velocity	0 0 -1
+world.steps	3
+frame 4
+player.position	0 1.601 7.9666667
+player.time	1.0666667
+player.velocity	0 0 -2
+world.steps	4
+frame 5
+player.position	0 1.601 7.925
+player.time	1.0833334
+player.velocity	0 0 -3
+world.steps	5
+frame 6
+player.position	0 1.601 7.866667
+player.time	1.1
+player.velocity	0 0 -4
+world.steps	6
+frame 7
+player.position	0 1.601 7.791667
+player.time	1.1166667
+player.velocity	0 0 -5
+world.steps	7
+frame 8
+player.position	0 1.601 7.7000003
+player.time	1.1333333
+player.velocity	0 0 -6
+world.steps	8
+frame 9
+player.position	0 1.601 7.6000004
+player.time	1.15
+world.steps	9
+frame 10
+player.position	0 1.601 7.5000005
+player.time	1.1666666
+world.steps	10
+frame 11
+player.position	0 1.601 7.4000006
+player.time	1.1833334
+world.steps	11
+frame 12
+player.position	0 1.601 7.3000007
+player.time	1.2
+world.steps	12
+frame 13
+player.position	0 1.601 7.200001
+player.time	1.2166667
+world.steps	13
+frame 14
+player.position	0 1.601 7.100001
+player.time	1.2333333
+world.steps	14
+frame 15
+player.position	0 1.601 7.000001
+player.time	1.25
+world.steps	15
+frame 16
+player.position	0 1.601 6.900001
+player.time	1.2666667
+world.steps	16
+frame 17
+player.position	0 1.601 6.800001
+player.time	1.2833333
+world.steps	17
+frame 18
+player.position	0 1.601 6.7000012
+player.time	1.3
+world.steps	18
+frame 19
+player.position	0 1.601 6.6000013
+player.time	1.3166666
+world.steps	19
+frame 20
+player.position	0 1.601 6.5000014
+player.time	1.3333334
+world.steps	20
+frame 21
+player.position	0 1.601 6.4000015
+player.time	1.35
+world.steps	21
+frame 22
+player.position	0 1.601 6.3000016
+player.time	1.3666667
+world.steps	22
+frame 23
+player.position	0 1.601 6.2000017
+player.time	1.3833333
+world.steps	23
+frame 24
+player.position	0 1.601 6.100002
+player.time	1.4
+world.steps	24
+frame 25
+player.position	0 1.601 6.000002
+player.time	1.4166666
+world.steps	25
+frame 26
+player.position	0 1.601 5.900002
+player.time	1.4333334
+world.steps	26
+frame 27
+player.position	0 1.601 5.800002
+player.time	1.45
+world.steps	27
+frame 28
+player.position	0 1.601 5.700002
+player.time	1.4666667
+world.steps	28
+frame 29
+player.position	0 1.601 5.6000023
+player.time	1.4833333
+world.steps	29
+frame 30
+player.position	0 1.601 5.5000024
+player.time	1.5
+world.steps	30
+frame 31
+player.position	0 1.601 5.4000025
+player.time	1.5166667
+world.steps	31
+frame 32
+player.position	0 1.601 5.3000026
+player.time	1.5333333
+world.steps	32
+frame 33
+player.position	0 1.601 5.2000027
+player.time	1.55
+world.steps	33
+pad.flags	touching
+frame 34
+player.position	0 1.601 5.100003
+player.time	1.5666666
+world.steps	34
+frame 35
+player.position	0 1.601 5.000003
+player.time	1.5833333
+world.steps	35
+frame 36
+player.position	0 1.601 4.900003
+player.time	1.6
+world.steps	36
+frame 37
+player.position	0 1.601 4.800003
+player.time	1.6166667
+world.steps	37
+frame 38
+player.position	0 1.601 4.700003
+player.time	1.6333333
+world.steps	38
+frame 39
+player.position	0 1.601 4.6000032
+player.time	1.65
+world.steps	39
+frame 40
+player.position	0 1.601 4.5000033
+player.time	1.6666667
+world.steps	40
+frame 41
+player.position	0 1.601 4.4000034
+player.time	1.6833334
+world.steps	41
+frame 42
+player.position	0 1.601 4.3000035
+player.time	1.7
+world.steps	42
+frame 43
+player.position	0 1.601 4.2000036
+player.time	1.7166667
+world.steps	43
+frame 44
+player.position	0 1.601 4.1000037
+player.time	1.7333333
+world.steps	44
+frame 45
+player.position	0 1.601 4.000004
+player.time	1.75
+world.steps	45
+frame 46
+player.position	0 1.601 3.900004
+player.time	1.7666667
+world.steps	46
+frame 47
+player.position	0 1.601 3.800004
+player.time	1.7833333
+world.steps	47
+frame 48
+player.position	0 1.601 3.700004
+player.time	1.8
+world.steps	48
+frame 49
+player.position	0 1.601 3.6000042
+player.time	1.8166666
+world.steps	49
+frame 50
+player.position	0 1.601 3.5000043
+player.time	1.8333333
+world.steps	50
+frame 51
+player.position	0 1.601 3.4000044
+player.time	1.85
+world.steps	51
+frame 52
+player.position	0 1.601 3.3000045
+player.time	1.8666667
+world.steps	52
+frame 53
+player.position	0 1.601 3.2000046
+player.time	1.8833333
+world.steps	53
+frame 54
+player.position	0 1.601 3.1000047
+player.time	1.9
+world.steps	54
+frame 55
+player.position	0 1.601 3.0000048
+player.time	1.9166667
+world.steps	55
+frame 56
+player.position	0 1.601 2.9000049
+player.time	1.9333334
+world.steps	56
+frame 57
+player.position	0 1.601 2.800005
+player.time	1.95
+world.steps	57
+frame 58
+player.position	0 1.601 2.700005
+player.time	1.9666667
+world.steps	58
+-	pad.flags
+frame 59
+player.position	0 1.601 2.6000051
+player.time	1.9833333
+world.steps	59
+frame 60
+player.position	0 1.601 2.5000052
+player.time	2
+world.steps	60
+frame 61
+player.position	0 1.601 2.4000053
+player.time	2.0166667
+world.steps	61
+frame 62
+player.position	0 1.601 2.3000054
+player.time	2.0333333
+world.steps	62
+frame 63
+player.position	0 1.601 2.2000055
+player.time	2.05
+world.steps	63
+frame 64
+player.position	0 1.601 2.1000056
+player.time	2.0666666
+world.steps	64
+frame 65
+player.position	0 1.601 2.0000057
+player.time	2.0833335
+world.steps	65
+frame 66
+player.position	0 1.601 1.9000057
+player.time	2.1
+world.steps	66
+frame 67
+player.position	0 1.601 1.8000058
+player.time	2.1166668
+world.steps	67
+frame 68
+player.position	0 1.601 1.7000059
+player.time	2.1333332
+world.steps	68
+frame 69
+player.position	0 1.601 1.600006
+player.time	2.15
+world.steps	69
+frame 70
+player.position	0 1.601 1.5000061
+player.time	2.1666665
+world.steps	70
+frame 71
+player.position	0 1.601 1.4000062
+player.time	2.1833334
+world.steps	71
+frame 72
+player.position	0 1.601 1.3000063
+player.time	2.2
+world.steps	72
+frame 73
+player.position	0 1.601 1.2000064
+player.time	2.2166667
+world.steps	73
+frame 74
+player.position	0 1.601 1.1000065
+player.time	2.2333333
+world.steps	74
+frame 75
+player.position	0 1.601 1.0000066
+player.time	2.25
+world.steps	75
+frame 76
+player.position	0 1.601 0.90000665
+player.time	2.2666667
+world.steps	76
+frame 77
+player.position	0 1.601 0.80000675
+player.time	2.2833333
+world.steps	77
+frame 78
+player.position	0 1.601 0.70000684
+player.time	2.3
+world.steps	78
+frame 79
+player.position	0 1.601 0.60000694
+player.time	2.3166666
+world.steps	79
+frame 80
+player.position	0 1.601 0.50000703
+player.time	2.3333335
+world.steps	80
+frame 81
+player.position	0 1.601 0.40000713
+player.time	2.35
+world.steps	81
+frame 82
+player.position	0 1.601 0.30000722
+player.time	2.3666668
+world.steps	82
+frame 83
+player.position	0 1.8457916 0.20000733
+player.time	2.3833332
+player.velocity	0 14.375 -5.999993
+player.ground	air
+world.steps	83
+frame 84
+player.position	0 2.0801666 0.10000739
+player.time	2.4
+player.velocity	0 13.75 -6
+world.steps	84
+frame 85
+player.position	0 2.3041248 0.0000073835254
+player.time	2.4166665
+player.velocity	0 13.125 -6
+world.steps	85
+frame 86
+player.position	0 2.5176663 -0.099992625
+player.time	2.4333334
+player.velocity	0 12.5 -6
+world.steps	86
+frame 87
+player.position	0 2.7207913 -0.19999263
+player.time	2.45
+player.velocity	0 11.875 -6
+world.steps	87
+frame 88
+player.position	0 2.9134998 -0.29999262
+player.time	2.4666667
+player.velocity	0 11.25 -6
+world.steps	88
+frame 89
+player.position	0 3.0957913 -0.39999264
+player.time	2.4833333
+player.velocity	0 10.625 -6
+world.steps	89
+frame 90
+player.position	0 3.2676663 -0.49999267
+player.time	2.5
+player.velocity	0 10 -6
+world.steps	90
+frame 91
+player.position	0 3.4291246 -0.5999927
+player.time	2.5166667
+player.velocity	0 9.375 -6
+world.steps	91
+frame 92
+player.position	0 3.5801663 -0.6999927
+player.time	2.5333333
+player.velocity	0 8.75 -6
+world.steps	92
+frame 93
+player.position	0 3.7207913 -0.79999274
+player.time	2.55
+player.velocity	0 8.125 -6
+world.steps	93
+frame 94
+player.position	0 3.8509996 -0.89999276
+player.time	2.5666666
+player.velocity	0 7.5 -6
+world.steps	94
+frame 95
+player.position	0 3.9707913 -0.9999928
+player.time	2.5833335
+player.velocity	0 6.875 -6
+world.steps	95
+frame 96
+player.position	0 4.0801663 -1.0999928
+player.time	2.6
+player.velocity	0 6.25 -6
+world.steps	96
+frame 97
+player.position	0 4.179125 -1.1999928
+player.time	2.6166668
+player.velocity	0 5.625 -6
+world.steps	97
+frame 98
+player.position	0 4.267667 -1.2999928
+player.time	2.6333332
+player.velocity	0 5 -6
+world.steps	98
+frame 99
+player.position	0 4.345792 -1.3999928
+player.time	2.65
+player.velocity	0 4.375 -6
+world.steps	99
+frame 100
+player.position	0 4.4135 -1.4999928
+player.time	2.6666665
+player.velocity	0 3.75 -6
+world.steps	100
+frame 101
+player.position	0 4.470792 -1.5999929
+player.time	2.6833334
+player.velocity	0 3.125 -6
+world.steps	101
+frame 102
+player.position	0 4.517667 -1.6999929
+player.time	2.7
+player.velocity	0 2.5 -6
+world.steps	102
+frame 103
+player.position	0 4.554125 -1.7999929
+player.time	2.7166667
+player.velocity	0 1.875 -6
+world.steps	103
+frame 104
+player.position	0 4.580167 -1.899993
+player.time	2.7333333
+player.velocity	0 1.25 -6
+world.steps	104
+frame 105
+player.position	0 4.595792 -1.999993
+player.time	2.75
+player.velocity	0 0.62500006 -6
+world.steps	105
+frame 106
+player.position	0 4.601 -2.099993
+player.time	2.7666667
+player.velocity	0 0.00000011920929 -6
+world.steps	106
+frame 107
+player.position	0 4.595792 -2.199993
+player.time	2.7833333
+player.velocity	0 -0.6249998 -6
+world.steps	107
+frame 108
+player.position	0 4.576 -2.2999928
+player.time	2.8
+player.velocity	0 -1.7499998 -6
+world.steps	108
+frame 109
+player.position	0 4.5374584 -2.3999927
+player.time	2.8166666
+player.velocity	0 -2.8749995 -6
+world.steps	109
+frame 110
+player.position	0 4.4801664 -2.4999926
+player.time	2.8333335
+player.velocity	0 -3.9999995 -6
+world.steps	110
+frame 111
+player.position	0 4.4041247 -2.5999925
+player.time	2.85
+player.velocity	0 -5.1249995 -6
+world.steps	111
+frame 112
+player.position	0 4.309333 -2.6999924
+player.time	2.8666668
+player.velocity	0 -6.2499995 -6
+world.steps	112
+frame 113
+player.position	0 4.1957912 -2.7999923
+player.time	2.8833332
+player.velocity	0 -7.3749995 -6
+world.steps	113
+frame 114
+player.position	0 4.0634995 -2.8999922
+player.time	2.9
+player.velocity	0 -8.499999 -6
+world.steps	114
+frame 115
+player.position	0 4.001 -2.9999921
+player.time	2.9166665
+player.velocity	0 0 -6
+player.ground	ledge
+world.steps	115
+frame 116
+player.position	0 4.001 -3.099992
+player.time	2.9333334
+world.steps	116
+frame 117
+player.position	0 4.001 -3.199992
+player.time	2.95
+world.steps	117
+frame 118
+player.position	0 4.001 -3.2999918
+player.time	2.9666667
+world.steps	118
+frame 119
+player.position	0 4.001 -3.3999918
+player.time	2.9833333
+world.steps	119
+frame 120
+player.position	0 4.001 -3.4999917
+player.time	3
+world.steps	120
+frame 121
+player.position	0 4.001 -3.5999916
+player.time	3.0166667
+world.steps	121
+frame 122
+player.position	0 4.001 -3.6999915
+player.time	3.0333333
+world.steps	122
+frame 123
+player.position	0 4.001 -3.7999914
+player.time	3.05
+world.steps	123
+frame 124
+player.position	0 4.001 -3.8999913
+player.time	3.0666666
+world.steps	124
+frame 125
+player.position	0 4.001 -3.9999912
+player.time	3.0833333
+world.steps	125
+frame 126
+player.position	0 4.001 -4.0999913
+player.time	3.1
+world.steps	126
+frame 127
+player.position	0 4.001 -4.199991
+player.time	3.1166666
+world.steps	127
+frame 128
+player.position	0 4.001 -4.299991
+player.time	3.1333334
+world.steps	128
+frame 129
+player.position	0 4.001 -4.399991
+player.time	3.15
+world.steps	129
+frame 130
+player.position	0 4.001 -4.499991
+player.time	3.1666667
+world.steps	130
+frame 131
+player.position	0 4.001 -4.599991
+player.time	3.1833334
+world.steps	131
+frame 132
+player.position	0 4.001 -4.6999907
+player.time	3.2
+world.steps	132
+frame 133
+player.position	0 4.001 -4.7930465
+player.time	3.2166667
+player.velocity	0 0 -5.1666665
+world.steps	133
+frame 134
+player.position	0 4.001 -4.8722134
+player.time	3.2333333
+player.velocity	0 0 -4.333333
+world.steps	134
+frame 135
+player.position	0 4.001 -4.937491
+player.time	3.25
+player.velocity	0 0 -3.4999995
+world.steps	135
+frame 136
+player.position	0 4.001 -4.9888797
+player.time	3.2666667
+player.velocity	0 0 -2.666666
+world.steps	136
+frame 137
+player.position	0 4.001 -5.0263796
+player.time	3.2833333
+player.velocity	0 0 -1.8333327
+world.steps	137
+frame 138
+player.position	0 4.001 -5.0499907
+player.time	3.3
+player.velocity	0 0 -0.9999993
+world.steps	138
+frame 139
+player.position	0 4.001 -5.059713
+player.time	3.3166666
+player.velocity	0 0 -0.16666591
+world.steps	139
+frame 140
+player.position	0 4.001 -5.061102
+player.time	3.3333333
+player.velocity	0 0 0
+world.steps	140
+frame 141
+player.time	3.35
+world.steps	141
+frame 142
+player.time	3.3666666
+world.steps	142
+frame 143
+player.time	3.3833334
+world.steps	143
+frame 144
+player.time	3.4
+world.steps	144
+frame 145
+player.time	3.4166667
+world.steps	145
+frame 146
+player.time	3.4333334
+world.steps	146
+frame 147
+player.time	3.45
+world.steps	147
+frame 148
+player.time	3.4666667
+world.steps	148
+frame 149
+player.time	3.4833333
+world.steps	149
+frame 150
+player.time	3.5
+world.steps	150
+frame 151
+player.time	3.5166667
+world.steps	151
+frame 152
+player.time	3.5333333
+world.steps	152
+frame 153
+player.time	3.55
+world.steps	153
+frame 154
+player.time	3.5666666
+world.steps	154
+frame 155
+player.time	3.5833333
+world.steps	155
+frame 156
+player.time	3.6
+world.steps	156
+frame 157
+player.time	3.6166666
+world.steps	157
+frame 158
+player.time	3.6333334
+world.steps	158
+frame 159
+player.time	3.65
+world.steps	159
+frame 160
+player.time	3.6666667
+world.steps	160
+frame 161
+player.time	3.6833334
+world.steps	161
+frame 162
+player.time	3.7
+world.steps	162
+pictures 0 66d553c9 66d553c9 66d553c9 cd4e3dea 9f85d023 baee6e50 ce0e66b0 0bde2324 c0fbe2e0 25d4cbec f9eba052 da478e09 fe47ad72 fa7ef09d 847ea7e5 edf9610c 6e1075f2 5bf2b432 1e77db9f f5e4a250 b8b3e089 4c40257d 52a298db fe3c3ae6 a0cea7a4 26915448 4ae0a54e db6997f9 b1f457cd 59b7f943 52be0d14 b31ab3f6 d5b01c40 1dcc0170 3354222d f639f36c fb4eec26 b6e87478 1a3bca4b 0c45806c 2fdf10d9 b260a87f ef519de1 31f4de19 3786b976 98bf303f d703fa81 103d0d99 9617f035 2143df4e 442655ef 43594eb2 2aff9523 4e21b55d 974b9ea0 79d2b5f6 cf824705 4e9d042e 51799c56 604dc4de
+pictures 60 8d84bdd0 0cdfdaed bf778abb 209270cf 2c2d5280 1896c493 d7777bee 8642c70e 94f96d7e abe625b6 2fa840be 82e63df1 3ddd8d1b 5054624f 639ea8cd 40b9c612 8fbb32cf 8f36bdd4 20eabda6 bd7b7ffa f4d7972b 93ae7faa 772b6866 6af10588 3bb90fae 3804dc30 369bbd20 0cd8bfab 466a7951 45b946c5 a33ee904 8cac0fad a2d44b9c 5e6242fb 9ba76f34 92c19d60 b4f593d9 b12e2b9c 05c862d9 c7634f3d 211caba7 11a185ee 2b9cb2a2 2b037e27 a4c3c371 772f3a09 7110a8a5 a9f0fa59 e43aea29 19e2d70a b2584b10 e0aa314a 6189e337 925875e4 66ad0cd9 4dfb257f afc0ff7f 56b10211 eed762cb f6c94626
+pictures 120 2b1b4d31 a5e0351b fafbd930 f426ba82 2e68c8f2 31bfb308 26bdb9be 2f9d0410 76fd326b cfd62e48 4e524412 f6e38345 236442eb e9abde26 0fcbb77e 1fe7fa07 90408b07 af852c63 785d6d37 1c40cd47 785d6d37 785d6d37 785d6d37 785d6d37 785d6d37 785d6d37 785d6d37 785d6d37 785d6d37 785d6d37 785d6d37 785d6d37 785d6d37 785d6d37 785d6d37 785d6d37 785d6d37 785d6d37 785d6d37 785d6d37 785d6d37 785d6d37 785d6d37
