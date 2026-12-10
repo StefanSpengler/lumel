@@ -439,9 +439,22 @@ pub fn inspect(
     pane: &Pane,
     time: f32,
     pixel: Option<(usize, usize)>,
+    more: (Option<String>, Option<String>, Option<String>, Option<String>),
+    extra: (Option<String>, Option<String>, Option<String>, Option<String>),
+) {
+    println!("{}", inspect_line(scene, renderer, pane, time, pixel, more, extra));
+}
+
+/// [`inspect`]'s line, for `replay --inspect` to carry inside its own.
+pub fn inspect_line(
+    scene: &Scene,
+    renderer: &mut Renderer,
+    pane: &Pane,
+    time: f32,
+    pixel: Option<(usize, usize)>,
     (live, views, rules, ui): (Option<String>, Option<String>, Option<String>, Option<String>),
     (sound, bodies, scene_props, pieces): (Option<String>, Option<String>, Option<String>, Option<String>),
-) {
+) -> String {
     let report = renderer.inspect_pane(scene, pane, time);
     let size = (renderer.width(), renderer.height());
     let line = JsonLine::start().str("command", "inspect").append(describe(size, &renderer.settings, None));
@@ -477,7 +490,7 @@ pub fn inspect(
     if let Some(pieces) = pieces {
         line = line.raw("pieces", &pieces);
     }
-    println!("{}", line.finish());
+    line.finish()
 }
 
 /// The pieces a scene places, as a JSON array (`None` without any): each

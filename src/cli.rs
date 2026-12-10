@@ -41,6 +41,12 @@ usage:
                                    tier, shader model, ray tracing), as one JSON line
   lumel play SCRIPT [options]     run an input script (its format: lumel help play),
                                    check the camera path for jumps and clipping, one JSON line
+  lumel replay FILE [options]     replay a recording (or any input script) step by step, check
+                                   each frame's state against its hashes and name the first that
+                                   differs; jump to a frame and take a shot, its state or inspect
+                                   there; one JSON line (more: lumel help replay)
+  lumel checks [DIR|FILE]         replay every saved check (default: the checks folder) and name
+                                   the first frame whose state or picture differs; one JSON line
   lumel listen SCENE.scene --out FILE.wav [--script SCRIPT]
                                   run the script (or 5 s standing still) and write its sound
                                    to a WAV file; one JSON line with its loudness and hash
@@ -64,6 +70,7 @@ usage:
                                    its words, ranges and meaning
   lumel help script               the game-rules language: keywords, built-ins, events
   lumel help export               what export packs and refuses, and how the game runs
+  lumel help replay               replay's and checks' options, --control's commands, what a check keeps
 
 options:
   --size WxH          image size (default 1280x720)
@@ -142,7 +149,7 @@ window controls:
   W A S D  move    Space / Q  up / down (walking: Space jumps)    Shift  faster
   drag with the mouse (either button) or arrow keys  look around
   F  shadows on/off    T  anti-aliasing on/off    V  next view    B  boxes on/off
-  P  pause    G  walk/fly    F2  save screenshot.png    R  start/stop recording.txt (replay it with play)
+  P  pause    G  walk/fly    F2  save screenshot.png    R  start/stop recording.txt (lumel replay it)
   Esc  quit (with UI files: what the top screen's `back` says, else quit)
   menus: arrow keys move the focus, Enter presses (and W A S D, Space on a screen with
   `input ui`), the mouse focuses what it is over and a click presses it";
@@ -162,6 +169,14 @@ pub enum Command {
     Gpu,
     Play {
         script: String,
+    },
+    /// Replay a recording step by step (`replay/mod.rs`; options in `Cli::replay`).
+    Replay {
+        script: String,
+    },
+    /// Replay every saved check in a folder or one file (`replay/checks.rs`).
+    Checks {
+        path: String,
     },
     Diff {
         a: String,
@@ -196,8 +211,11 @@ pub enum Command {
     },
 }
 
-/// The file formats `lumel help TOPIC` describes, and `export`.
-pub const HELP_TOPICS: [&str; 5] = ["scene", "ui", "play", "script", "export"];
+/// The file formats `lumel help TOPIC` describes, and `export` and `replay`.
+pub const HELP_TOPICS: [&str; 6] = ["scene", "ui", "play", "script", "export", "replay"];
+
+/// The folder `lumel checks` replays when given none.
+pub const DEFAULT_CHECKS: &str = "checks";
 
 /// What `lumel help` prints: the usage, or every line of one file format,
 /// from the tables next to each parser.
@@ -208,6 +226,7 @@ pub fn help_text(topic: Option<&str>) -> String {
         Some("play") => lumel::control::help::text(),
         Some("script") => lumel::script::help::text(),
         Some("export") => crate::export::HELP.to_string(),
+        Some("replay") => crate::replay::HELP.to_string(),
         _ => USAGE.to_string(),
     }
 }
@@ -301,6 +320,29 @@ pub struct Cli {
     /// `--vulkan`: draw on the graphics card through Vulkan (implies `--gpu`; with
     /// `--ray-shadows`, Vulkan traces them).
     pub vulkan: bool,
+    /// `replay` and `checks`: what to do at which frame.
+    pub replay: ReplayOptions,
+}
+
+/// `replay`'s and `checks`' options (`lumel help replay`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ReplayOptions {
+    /// `--at N`: stop at frame N (0 is the start) instead of the end.
+    pub at: Option<usize>,
+    /// `--shot FILE.png`: the picture at that frame.
+    pub shot: Option<String>,
+    /// `--state`: the state's fields at that frame.
+    pub state: bool,
+    /// `--inspect`: what `inspect` says at that frame.
+    pub inspect: bool,
+    /// `--twice`: run it twice in this process and name the first frame whose state differs.
+    pub twice: bool,
+    /// `--accept`: write this run's hashes (and a check's kept state and pictures) into the file.
+    pub accept: bool,
+    /// `--make-check`: mark the file as a check, then accept.
+    pub make_check: bool,
+    /// `--control`: read commands from standard input (frame, step, back, shot, state...).
+    pub control: bool,
 }
 
 /// `--text` and its options, checked: the font is a path, loaded later.
@@ -372,6 +414,7 @@ impl Default for Cli {
             d3d12: false,
             ray_shadows: false,
             vulkan: false,
+            replay: ReplayOptions::default(),
         }
     }
 }
@@ -431,6 +474,25 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
             "doctor" if no_command_yet => cli.command = Command::Doctor,
             "gpu" if no_command_yet => cli.command = Command::Gpu,
             "play" if no_command_yet => cli.command = Command::Play { script: value("play")? },
+            "replay" if no_command_yet => cli.command = Command::Replay { script: value("replay")? },
+            "checks" if no_command_yet => cli.command = Command::Checks { path: DEFAULT_CHECKS.into() },
+            dir if matches!(&cli.command, Command::Checks { path } if path == DEFAULT_CHECKS)
+                && !dir.starts_with('-') =>
+            {
+                cli.command = Command::Checks { path: dir.to_string() }
+            }
+            "--at" => {
+                let n = value("--at")?;
+                cli.replay.at =
+                    Some(n.parse().map_err(|_| format!("--at needs a frame number (0 or more), got '{n}'"))?);
+            }
+            "--shot" => cli.replay.shot = Some(value("--shot")?),
+            "--state" => cli.replay.state = true,
+            "--inspect" => cli.replay.inspect = true,
+            "--twice" => cli.replay.twice = true,
+            "--accept" => cli.replay.accept = true,
+            "--make-check" => cli.replay.make_check = true,
+            "--control" => cli.replay.control = true,
             "diff" if no_command_yet => cli.command = Command::Diff { a: value("diff")?, b: value("diff")? },
             "check" if no_command_yet => cli.command = Command::Check { path: value("check")? },
             "format" if no_command_yet => cli.command = Command::Format { path: value("format")? },
@@ -685,7 +747,12 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
     if matches!(cli.backend, Some(Backend::Gpu { .. }))
         && !matches!(
             cli.command,
-            Command::Window | Command::Shot { .. } | Command::Bench | Command::Play { .. } | Command::Soak
+            Command::Window
+                | Command::Shot { .. }
+                | Command::Bench
+                | Command::Play { .. }
+                | Command::Soak
+                | Command::Replay { .. }
         )
         && !(cli.command == Command::Gpu && !cli.d3d12)
         && !(matches!(cli.command, Command::Edit { .. }) && cli.d3d12)
@@ -700,6 +767,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
                 | Command::Bench
                 | Command::Soak
                 | Command::Play { .. }
+                | Command::Replay { .. }
                 | Command::Edit { .. }
         )
     {
@@ -783,7 +851,30 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
             return Err(format!("--pixel {x},{y} is outside the {}x{} image", cli.width, cli.height));
         }
     }
+    check_replay_options(&cli)?;
     Ok(cli)
+}
+
+/// `replay`'s options only go with it (`--accept` with `checks` too), and its jobs don't mix.
+fn check_replay_options(cli: &Cli) -> Result<(), String> {
+    let r = &cli.replay;
+    let replay = matches!(cli.command, Command::Replay { .. });
+    let checks = matches!(cli.command, Command::Checks { .. });
+    let any = r.at.is_some() || r.shot.is_some() || r.state || r.inspect || r.twice || r.make_check || r.control;
+    if !replay && (any || (r.accept && !checks)) {
+        return Err("--at, --shot, --state, --inspect, --twice, --accept, --make-check and --control only work \
+                    with replay (--accept: and checks)"
+            .into());
+    }
+    if r.control && (r.at.is_some() || r.shot.is_some() || r.state || r.inspect || r.twice) {
+        return Err("--control takes its frames and shots from standard input: no --at, --shot, --state, \
+                    --inspect or --twice with it"
+            .into());
+    }
+    if (r.accept || r.make_check) && (r.at.is_some() || r.control) {
+        return Err("--accept and --make-check replay the whole file: no --at or --control with them".into());
+    }
+    Ok(())
 }
 
 fn parse_pixel(s: &str) -> Result<(usize, usize), String> {
@@ -914,9 +1005,30 @@ mod tests {
             let text = help_text(Some(topic));
             assert!(text != USAGE && text.lines().count() > 20, "help {topic}: {text}");
         }
-        assert!(parse_str("help sky").unwrap_err().contains("help needs scene, ui, play, script, export, got 'sky'"));
+        let wrong = parse_str("help sky").unwrap_err();
+        assert!(wrong.contains("help needs scene, ui, play, script, export, replay, got 'sky'"), "{wrong}");
         assert!(parse_str("help scene ui").unwrap_err().contains("unknown argument 'ui'"));
         assert_eq!(help_text(None), USAGE);
+    }
+
+    #[test]
+    fn replay_and_checks_take_their_options_and_only_they_do() {
+        let cli = parse_str("replay rec.txt --at 0 --shot a.png --state --inspect --gpu").unwrap();
+        assert_eq!(cli.command, Command::Replay { script: "rec.txt".into() });
+        assert_eq!((cli.replay.at, cli.replay.shot.as_deref(), cli.replay.state), (Some(0), Some("a.png"), true));
+        assert_eq!(parse_str("checks").unwrap().command, Command::Checks { path: "checks".into() });
+        let some = parse_str("checks tests/checks --accept").unwrap();
+        assert_eq!((some.command, some.replay.accept), (Command::Checks { path: "tests/checks".into() }, true));
+        for (args, wanted) in [
+            ("play x.txt --at 3", "only work with replay"),
+            ("checks --state", "only work with replay"),
+            ("replay x.txt --at -1", "--at needs a frame number"),
+            ("replay x.txt --control --at 4", "--control takes its frames"),
+            ("replay x.txt --accept --at 4", "replay the whole file"),
+        ] {
+            let err = parse_str(args).unwrap_err();
+            assert!(err.contains(wanted), "{args}: {err}");
+        }
     }
 
     #[test]

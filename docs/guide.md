@@ -231,6 +231,11 @@ saves 12 frames as one picture with a red border where something was flagged:
 
 Press R in the window to record your own run; `play recording.txt` replays it
 to the last bit, and refuses a scene that changed since it was recorded.
+`replay recording.txt` checks the game state after every frame against the
+hashes the recording kept and names the first frame that differs; `--at 130
+--shot f.png --state` jumps there and looks. `--make-check` keeps it as a
+saved play-through that `lumel checks` replays after every change, naming
+the first frame whose state or picture differs (`lumel help replay`).
 
 **`diff A.png B.png --out red.png`** says how many pixels differ and saves
 the changed ones in red. The picture tests (`cargo test --release --test

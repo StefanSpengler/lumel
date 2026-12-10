@@ -50,7 +50,12 @@ pub fn start_player(script: &Script, game: &Game, camera: Camera, time: f32) -> 
 /// Script lines that act before a step: (the step, the element or camera named).
 type AtSteps<'a> = &'a [(usize, String)];
 /// A script's steps and its lines that act before them: clicks, cameras, commands, typing.
-type Lines<'a> = (&'a [Input], AtSteps<'a>, AtSteps<'a>, &'a [(usize, Command)], AtSteps<'a>);
+pub type Lines<'a> = (&'a [Input], AtSteps<'a>, AtSteps<'a>, &'a [(usize, Command)], AtSteps<'a>);
+
+/// All of a script's lines that act on steps, as [`replay`] takes them.
+pub fn lines_of(script: &Script) -> Lines<'_> {
+    (&script.steps, &script.clicks, &script.cameras, &script.commands, &script.typed)
+}
 
 /// Runs `steps` one by one through the UI and [`game::advance`]
 /// ([`Session::step`]), as the window does, calling `each` with the frame
@@ -67,24 +72,8 @@ pub fn replay(
     (steps, clicks, cameras, commands, typed): Lines,
     mut each: impl FnMut(usize, &Game, &Player, &RenderSettings, &Session, &Stepped),
 ) -> Result<(), String> {
-    for (i, input) in steps.iter().enumerate() {
-        if let Some((_, text)) = typed.iter().find(|(step, _)| *step == i) {
-            session.state.typed = text.clone();
-        }
-        for (_, name) in cameras.iter().filter(|(step, _)| *step == i) {
-            game.use_camera(name).map_err(|e| format!("use-camera before frame {}: {e}", i + 1))?;
-        }
-        for (_, command) in commands.iter().filter(|(step, _)| *step == i) {
-            game.run(command).map_err(|e| format!("{command} before frame {}: {e}", i + 1))?;
-        }
-        let mut input = *input;
-        if let Some((_, path)) = clicks.iter().find(|(step, _)| *step == i) {
-            // At the size and DPI this step lays out at (`ui-size` and `ui-dpi` lines on it count).
-            let size = input.resize.map_or(session.state.size, |[w, h]| (w as usize, h as usize));
-            let values = lumel::ui::step_values(&session.ui, game, player, size);
-            input.pointer = Some(session.middle_of(path, size, input.dpi, &values)?);
-        }
-        let stepped = session.step(player, game, &input, settings);
+    for i in 0..steps.len() {
+        let stepped = step_at(game, player, settings, session, (steps, clicks, cameras, commands, typed), i)?;
         each(i + 1, game, player, settings, session, &stepped);
         if session.quit {
             eprintln!("the UI quit at step {}: the rest of the script is not run", i + 1);
@@ -92,6 +81,35 @@ pub fn replay(
         }
     }
     Ok(())
+}
+
+/// Step `i` of a script's lines (see [`replay`]): its typing, cameras,
+/// commands and click, then the step itself. `replay` the command steps one at a time with it.
+pub fn step_at(
+    game: &mut Game,
+    player: &mut Player,
+    settings: &mut RenderSettings,
+    session: &mut Session,
+    (steps, clicks, cameras, commands, typed): Lines,
+    i: usize,
+) -> Result<Stepped, String> {
+    if let Some((_, text)) = typed.iter().find(|(step, _)| *step == i) {
+        session.state.typed = text.clone();
+    }
+    for (_, name) in cameras.iter().filter(|(step, _)| *step == i) {
+        game.use_camera(name).map_err(|e| format!("use-camera before frame {}: {e}", i + 1))?;
+    }
+    for (_, command) in commands.iter().filter(|(step, _)| *step == i) {
+        game.run(command).map_err(|e| format!("{command} before frame {}: {e}", i + 1))?;
+    }
+    let mut input = steps[i];
+    if let Some((_, path)) = clicks.iter().find(|(step, _)| *step == i) {
+        // At the size and DPI this step lays out at (`ui-size` and `ui-dpi` lines on it count).
+        let size = input.resize.map_or(session.state.size, |[w, h]| (w as usize, h as usize));
+        let values = lumel::ui::step_values(&session.ui, game, player, size);
+        input.pointer = Some(session.middle_of(path, size, input.dpi, &values)?);
+    }
+    Ok(session.step(player, game, &input, settings))
 }
 
 /// What one frame of a run left behind for the trace.

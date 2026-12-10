@@ -22,6 +22,7 @@ mod mouse_look;
 mod os_window;
 mod piece_move;
 mod play;
+mod replay;
 mod soak;
 mod studio;
 mod ui_run;
@@ -139,6 +140,7 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         Command::Export(options) => return Ok(export::export(options)?),
         Command::Edit { path } => return Ok(studio_window(path.as_deref(), cli)?),
         Command::Batch { path } => return batch(path),
+        Command::Checks { path } => return Ok(replay::checks::run(cli, path)?),
         Command::Shot { path } if cli.edit.is_some() => {
             return Ok(studio::headless::shot(cli.edit.as_deref().unwrap_or_default(), path, cli)?)
         }
@@ -230,6 +232,19 @@ fn run(cli: &Cli) -> Result<(), Failure> {
             let listen = cli.out.as_deref().filter(|_| cli.command == Command::Listen);
             play::run(game, cli, path, script, camera, renderer.settings, &mut session, listen)?
         }
+        Command::Replay { script: path } => {
+            let script = script.expect("read above");
+            let start = replay::Start { camera, time: cli.time, settings: renderer.settings };
+            // The same world and UI again, from their start: a jump back replays from there.
+            let mut fresh = || -> Result<(Game, ui_run::Session), String> {
+                let extra = cli.obj.as_deref().map(Mesh::load_obj).transpose()?;
+                let session = self::session(cli, &place, Some(&script)).map_err(|f| match f {
+                    Failure::Usage(e) | Failure::Runtime(e) => e,
+                })?;
+                Ok((place.game(extra, cli)?, session))
+            };
+            replay::run(cli, path, &script, (game, session), start, &mut fresh)?
+        }
         Command::Shot { path } => {
             let ui = session.frame((cli.width, cli.height), &values);
             let panes = session.fit(panes, (cli.width, cli.height), &values);
@@ -298,6 +313,7 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         | Command::Format { .. }
         | Command::MovePiece { .. }
         | Command::Batch { .. }
+        | Command::Checks { .. }
         | Command::Export(_) => {
             unreachable!("handled above")
         }
@@ -434,7 +450,7 @@ fn studio_run(script: &str, cli: &Cli) -> Result<(), Failure> {
 /// The script file `play` or `listen` runs, if any.
 fn script_path(cli: &Cli) -> Option<&str> {
     match &cli.command {
-        Command::Play { script } => Some(script),
+        Command::Play { script } | Command::Replay { script } => Some(script),
         Command::Listen => cli.script.as_deref(),
         _ => None,
     }
@@ -605,7 +621,10 @@ fn place_of_script(cli: &Cli, script: &Script, script_path: &str) -> Result<Cli,
     if let (Some(recorded), Ok((scene_file, _, textures))) = (script.fingerprint, read) {
         let dir = Path::new(&path).parent().unwrap_or(Path::new(""));
         let now = lumel::ui::scene_fingerprint(&scene_file, dir, &textures);
-        if now != recorded {
+        // Replay runs it anyway: its hashes or a check's kept state name the first frame that differs.
+        if now != recorded && matches!(cli.command, Command::Replay { .. }) {
+            eprintln!("warning: {path} has changed since {script_path} was recorded (fingerprint {now:016x}, recorded {recorded:016x})");
+        } else if now != recorded {
             return Err(Failure::Usage(format!(
                 "{path} has changed since the script was recorded: its fingerprint is {now:016x}, \
                  the script's is {recorded:016x} (record it again, or remove the fingerprint from \
