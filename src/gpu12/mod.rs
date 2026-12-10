@@ -112,9 +112,14 @@ pub mod usage;
 mod views;
 mod warm;
 
-pub use warm::{pending as warm_up_pending, settle as settle_warm_up, sharing_device, warm_up};
+pub use warm::{
+    card_missing, pending as warm_up_pending, settle as settle_warm_up, sharing_device, software_line, warm_up,
+};
 
-pub use card::{bounce_warning, depth_of_field_warning, fog_warning, headless as headless_card, Card, WindowCard};
+pub use card::{
+    bounce_warning, depth_of_field_warning, expect_card, expecting_card, fog_warning, headless as headless_card, Card,
+    WindowCard,
+};
 
 use crate::gpu::instances::Instances;
 use crate::render::{FrameStats, Pane, PassTimes, RenderSettings};

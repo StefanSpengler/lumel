@@ -737,7 +737,15 @@ pub fn diff(a_path: &str, b_path: &str, out: Option<&str>, tolerance: u8) -> Res
 
 /// Prints every doctor warning for the scene and camera, after the scene
 /// file's own problems (`file`, empty for a built-in world), which name their line.
-pub fn doctor(scene: &Scene, camera: &Camera, time: f32, file: &[Problem], saves: Option<&str>, world: World) {
+pub fn doctor(
+    scene: &Scene,
+    camera: &Camera,
+    time: f32,
+    file: &[Problem],
+    saves: Option<&str>,
+    world: World,
+    card_missing: Option<String>,
+) {
     let from_file = file.iter().map(|p| Warning {
         kind: p.kind,
         object: None,
@@ -757,7 +765,17 @@ pub fn doctor(scene: &Scene, camera: &Camera, time: f32, file: &[Problem], saves
         fix: "look at what rules and scripts set in the steps before it (play --trace lists each step's changes)"
             .into(),
     });
-    let warnings: Vec<Warning> = from_file.chain(checks).chain(broke).collect();
+    #[cfg(windows)]
+    let software = card_missing.map(|why| Warning {
+        kind: "software_card",
+        object: None,
+        problem: lumel::gpu12::software_line(&why),
+        fix: "install the graphics card maker's newest driver; or draw with renderer vulkan if the card has Vulkan"
+            .into(),
+    });
+    #[cfg(not(windows))]
+    let software: Option<Warning> = card_missing.and(None);
+    let warnings: Vec<Warning> = from_file.chain(checks).chain(broke).chain(software).collect();
     let line = JsonLine::start()
         .str("command", "doctor")
         .num("time", time as f64)

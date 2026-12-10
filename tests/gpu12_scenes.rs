@@ -66,11 +66,13 @@ fn draw_all(cases: &[(String, String, &str)], renderer: &str, dir: &Path) {
         std::fs::write(&list, lines[from..].join("\n")).unwrap();
         // Bounce light's probes on the processor in both, as `tests/gpu12.rs` does: the same
         // numbers in, the same bits out (the card's own tracer is held to it in `gpu12_bounce.rs`).
-        let out = Command::new(env!("CARGO_BIN_EXE_lumel"))
-            .args(["batch", list.to_str().unwrap()])
-            .env("LUMEL_BOUNCE_ON_PROCESSOR", "1")
-            .output()
-            .unwrap();
+        let mut batch = Command::new(env!("CARGO_BIN_EXE_lumel"));
+        batch.args(["batch", list.to_str().unwrap()]).env("LUMEL_BOUNCE_ON_PROCESSOR", "1");
+        if renderer == "--gpu" {
+            // The card is here (checked first): a line that would draw on the processor or WARP fails.
+            batch.env("LUMEL_EXPECT_GPU", "1");
+        }
+        let out = batch.output().unwrap();
         if out.status.success() {
             break;
         }

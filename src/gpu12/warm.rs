@@ -181,11 +181,19 @@ impl Core {
     /// A device on the card (on WARP with `software`, or when the card has no
     /// Direct3D 12), with the debug layer when asked and installed, and every pipeline state.
     pub fn new(software: bool, debug: bool) -> Result<Core, String> {
-        let device = create_device(software, debug)
+        let made = device(software, debug)
             // No debug layer installed: draw without it.
-            .or_else(|e| if debug { create_device(software, false) } else { Err(e) })
-            // No card that does Direct3D 12: WARP does it on every Windows 10 PC.
-            .or_else(|e| if software { Err(e) } else { create_device(true, false) })?;
+            .or_else(|e| if debug { device(software, false) } else { Err(e) });
+        // No card that does Direct3D 12: WARP does it on every Windows 10 PC, said once, as it is slow.
+        let device = match (made, software) {
+            (Err(why), false) => {
+                let warp = create_device(true, false)?;
+                static SAID: std::sync::Once = std::sync::Once::new();
+                SAID.call_once(|| eprintln!("warning: {}", software_line(&why)));
+                warp
+            }
+            (made, _) => made?,
+        };
         Core::on(device)
     }
 
@@ -195,6 +203,25 @@ impl Core {
         pipes.warm(&device);
         Ok(Core { device, pipes })
     }
+}
+
+/// What drawing on WARP instead of the card means, and why (`doctor` says it too).
+pub fn software_line(why: &str) -> String {
+    format!("drawing on WARP, Windows' software card, many times slower: the graphics card has no Direct3D 12 ({why})")
+}
+
+/// A device: on the card unless `software`. `LUMEL_RENDERER_FAIL=d3d12-card` makes the card's
+/// fail (as on a PC whose card has no Direct3D 12), to try the drop to WARP.
+fn device(software: bool, debug: bool) -> Result<Device, String> {
+    match !software && std::env::var("LUMEL_RENDERER_FAIL").is_ok_and(|v| v == "d3d12-card") {
+        true => Err("the card's device was made to fail (LUMEL_RENDERER_FAIL)".into()),
+        false => create_device(software, debug),
+    }
+}
+
+/// Why the graphics card can't draw through Direct3D 12 (a window then draws on WARP), or `None`.
+pub fn card_missing() -> Option<String> {
+    device(false, false).err()
 }
 
 /// A warm-up in flight: the options it was started with and the thread making the core.

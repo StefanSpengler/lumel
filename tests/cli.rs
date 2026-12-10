@@ -219,20 +219,67 @@ fn shot_and_bench_on_the_graphics_card_print_the_same_keys() {
     assert!(stdout.contains(r#""renderer":"gpu","adapter":"Microsoft Basic Render Driver""#), "{stdout}");
 }
 
+/// `lumel ARGS` with `LUMEL_RENDERER_FAIL=fail`, and `LUMEL_EXPECT_GPU` set or not.
+#[cfg(windows)]
+fn failing(args: &[&str], fail: &str, expect_gpu: bool) -> std::process::Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_lumel"));
+    command.args(args).env("LUMEL_RENDERER_FAIL", fail);
+    match expect_gpu {
+        true => command.env("LUMEL_EXPECT_GPU", "1"),
+        false => command.env_remove("LUMEL_EXPECT_GPU"),
+    };
+    command.output().expect("binary runs")
+}
+
 #[cfg(windows)]
 #[test]
 fn the_card_failing_to_start_draws_on_the_processor_and_says_so() {
     let path = TempFile::new("fallback.png");
-    let out = Command::new(env!("CARGO_BIN_EXE_lumel"))
-        .args(["shot", path.path(), "--size", "64x36", "--gpu"])
-        .env("LUMEL_RENDERER_FAIL", "d3d12")
-        .output()
-        .expect("binary runs");
+    let out = failing(&["shot", path.path(), "--size", "64x36", "--gpu"], "d3d12", false);
     let (stdout, stderr) = (String::from_utf8(out.stdout).unwrap(), String::from_utf8_lossy(&out.stderr));
     assert!(out.status.success(), "stderr: {stderr}");
     assert!(stderr.contains("Direct3D 12 couldn't start") && stderr.contains("processor"), "{stderr}");
     assert!(stdout.contains(r#""renderer":"cpu","adapter":null"#), "{stdout}");
     assert_eq!(&std::fs::read(&path.0).unwrap()[..8], b"\x89PNG\r\n\x1a\n");
+}
+
+#[cfg(windows)]
+#[test]
+fn a_card_without_direct3d_12_draws_on_warp_and_says_so() {
+    let path = TempFile::new("warp.png");
+    let out = failing(&["shot", path.path(), "--size", "64x36", "--gpu"], "d3d12-card", false);
+    let (stdout, stderr) = (String::from_utf8(out.stdout).unwrap(), String::from_utf8_lossy(&out.stderr));
+    assert!(out.status.success(), "stderr: {stderr}");
+    assert_eq!(stderr.matches("drawing on WARP, Windows' software card").count(), 1, "one line says it: {stderr}");
+    assert!(stdout.contains(r#""adapter":"Microsoft Basic Render Driver""#), "{stdout}");
+    // `doctor` says it too, with the fix.
+    let out = failing(&["doctor", "--scene", "scenes/shapes.scene"], "d3d12-card", false);
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(stdout.contains(r#""kind":"software_card""#) && stdout.contains("no Direct3D 12"), "{stdout}");
+    let out = lumel(&["doctor", "--scene", "scenes/shapes.scene"]);
+    assert!(!String::from_utf8(out.stdout).unwrap().contains("software_card"), "not where the card draws");
+}
+
+/// With `LUMEL_EXPECT_GPU` (verify, on the PC with the card), a check must never compare the
+/// processor's or WARP's pictures thinking they are the card's: either fallback fails the command.
+#[cfg(windows)]
+#[test]
+fn with_the_card_expected_neither_fallback_passes_quietly() {
+    let path = TempFile::new("expected.png");
+    let shot = ["shot", path.path(), "--size", "64x36", "--gpu"];
+    let film = ["play", "scenes/coins-run.txt", "--gpu", "--film", path.path()];
+    // Direct3D 12 not starting at all (the processor would draw), and the card without it (WARP would).
+    let cases = [
+        (&shot[..], "d3d12", "couldn't start"),
+        (&shot, "d3d12-card", "opened on WARP"),
+        (&film, "d3d12-card", "opened on WARP"),
+    ];
+    for (args, fail, says) in cases {
+        let out = failing(args, fail, true);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{fail} {args:?}: {stderr}");
+        assert!(stderr.contains(says) && stderr.contains("LUMEL_EXPECT_GPU"), "{fail} {args:?}: {stderr}");
+    }
 }
 
 #[test]

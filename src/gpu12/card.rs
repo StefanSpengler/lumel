@@ -128,7 +128,25 @@ pub fn headless(
     settings: RenderSettings,
     software: bool,
 ) -> Result<Box<dyn Card>, String> {
-    Ok(Box::new(D3d12Renderer::headless(width, height, settings, software)?))
+    let gpu = D3d12Renderer::headless(width, height, settings, software)?;
+    expect_card(software, gpu.software())?;
+    Ok(Box::new(gpu))
+}
+
+/// `LUMEL_EXPECT_GPU`: verify sets it on the PC with the card the checks are for.
+pub fn expecting_card() -> bool {
+    std::env::var_os("LUMEL_EXPECT_GPU").is_some()
+}
+
+/// A command asked for the card (not `--software`) that opened on WARP: an error with
+/// [`expecting_card`], so a check never compares the wrong renderer's pictures.
+pub fn expect_card(software: bool, on_warp: bool) -> Result<(), String> {
+    match expecting_card() && on_warp && !software {
+        true => {
+            Err("Direct3D 12 opened on WARP, not the graphics card, and LUMEL_EXPECT_GPU says this PC has one".into())
+        }
+        false => Ok(()),
+    }
 }
 
 /// What the window needs besides [`Card`]: the swap chain's pacing and

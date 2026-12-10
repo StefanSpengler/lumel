@@ -291,7 +291,13 @@ fn run(cli: &Cli) -> Result<(), Failure> {
                 let dir = std::path::Path::new(path).parent().unwrap_or(std::path::Path::new(""));
                 problems.extend(lumel::game::tag_check::problems(scene_file, dir));
             }
-            headless::doctor(scene, &camera, cli.time, &problems, saves.as_deref(), (Some(&game), broke.take()))
+            // The window draws on the card: one without Direct3D 12 means WARP, many times slower.
+            #[cfg(windows)]
+            let card = lumel::gpu12::card_missing();
+            #[cfg(not(windows))]
+            let card = None;
+            let world = (Some(&game), broke.take());
+            headless::doctor(scene, &camera, cli.time, &problems, saves.as_deref(), world, card)
         }
         Command::Help { .. }
         | Command::Edit { .. }
@@ -484,6 +490,7 @@ impl Place {
                     &problems,
                     None,
                     (None, None),
+                    None,
                 );
             }
             return Err(Failure::Runtime(errors));
@@ -629,7 +636,8 @@ fn same_file(a: &str, b: &str) -> bool {
 
 /// `shot --gpu` and `bench --gpu`: on Direct3D 12 (WARP when the card has
 /// none), or Vulkan with `--vulkan`. False when Direct3D 12 can't start at
-/// all, after a warning: the caller draws on the processor instead.
+/// all, after a warning: the caller draws on the processor instead. With
+/// `LUMEL_EXPECT_GPU` either fallback is an error (`gpu12::expect_card`).
 #[cfg(windows)]
 #[allow(clippy::too_many_arguments)]
 fn run_gpu(
@@ -658,11 +666,15 @@ fn run_gpu(
         .and_then(|()| lumel::gpu12::D3d12Renderer::headless(cli.width, cli.height, settings, software));
     let mut gpu = match made {
         Ok(gpu) => gpu,
+        Err(e) if lumel::gpu12::expecting_card() => {
+            return Err(format!("Direct3D 12 couldn't start ({e}), and LUMEL_EXPECT_GPU says this PC has a card"));
+        }
         Err(e) => {
             eprintln!("warning: Direct3D 12 couldn't start ({e}); drawing on the processor");
             return Ok(false);
         }
     };
+    lumel::gpu12::expect_card(software, gpu.software())?;
     // `--ray-shadows` traces whatever the scene says; a card without ray queries says why.
     if cli.ray_shadows {
         gpu.set_ray_traced_shadows(true)?;
