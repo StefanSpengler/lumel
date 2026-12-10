@@ -107,7 +107,7 @@ const MAX_PITCH: f32 = 1.5;
 
 impl CameraProp {
     /// Every keyword, in the order a saved camera lists them.
-    pub const KEYWORDS: [&'static str; 82] = [
+    pub const KEYWORDS: [&'static str; 86] = [
         "mode",
         "target",
         "turn-with",
@@ -191,6 +191,10 @@ impl CameraProp {
         "blade-rotation",
         "max-blur",
         "dof-rings",
+        "shutter-angle",
+        "blur-samples",
+        "blur-max-length",
+        "blur-source",
     ];
 
     /// Where this line goes in a saved camera (its place in [`CameraProp::KEYWORDS`]).

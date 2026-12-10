@@ -149,12 +149,15 @@ pub struct Motion {
     last_cameras: Vec<Option<Mat4>>,
     cameras: Vec<Option<Mat4>>,
     pub before: Arc<Before>,
+    /// An object was placed or a mesh posed differently than the frame before (motion blur's quick check).
+    pub moved: bool,
 }
 
 impl Motion {
     /// Starts a frame of `scene` placed by `models`: the frame before for each
     /// object and posed mesh. Without outputs, forgets the frame before.
     pub fn begin(&mut self, scene: &Scene, models: &[Mat4], on: bool) {
+        self.moved = false;
         if !on {
             self.last.clear();
             self.shapes.clear();
@@ -193,6 +196,8 @@ impl Motion {
             };
             before.vertices.push(old);
         }
+        self.moved = before.models.iter().zip(models).any(|(then, now)| then != now)
+            || before.vertices.iter().any(Option::is_some);
         self.before = Arc::new(before);
         self.cameras.clear();
     }

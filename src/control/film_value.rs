@@ -15,6 +15,7 @@
 //! [`CameraValue::Film`]: super::command::CameraValue::Film
 
 use super::command::{Shape, Value};
+use crate::render::blur::Source;
 use crate::render::taa::Method;
 use crate::render::{Curve, Film};
 
@@ -76,6 +77,10 @@ pub enum FilmValue {
     BladeRotation,
     MaxBlur,
     DofRings,
+    ShutterAngle,
+    BlurSamples,
+    BlurMaxLength,
+    BlurSource,
 }
 
 /// What a property takes and means, for `lumel help scene`.
@@ -96,7 +101,7 @@ const fn n3(lo: f32, hi: f32) -> Shape {
     Shape::Numbers { count: 3, lo, hi }
 }
 
-const INFO: [Info; 55] = [
+const INFO: [Info; 59] = [
     Info {
         name: "exposure",
         shape: n(-16.0, 16.0),
@@ -503,10 +508,43 @@ const INFO: [Info; 55] = [
         meaning: "rings of samples in the blur, 1 to 5 (default 3): more is smoother bokeh and slower",
         example: "dof-rings 4",
     },
+    // Motion blur (`render::blur`): off by default (a shutter of 0), and then no work.
+    Info {
+        name: "shutter-angle",
+        shape: n(0.0, 360.0),
+        form: "shutter-angle DEGREES",
+        meaning: "how long the shutter stays open, as an angle of one frame: moving things smear along their path, \
+                  0 to 360 (default 0: off, and no work); 180 is half a frame; drawn by --d3d12 and --cpu, not by \
+                  Direct3D 11 or Vulkan, which warn once",
+        example: "shutter-angle 180",
+    },
+    Info {
+        name: "blur-samples",
+        shape: n(3.0, 33.0),
+        form: "blur-samples N",
+        meaning: "samples along each smear, 3 to 33, made odd (default 13): more is smoother and slower",
+        example: "blur-samples 17",
+    },
+    Info {
+        name: "blur-max-length",
+        shape: n(0.0, 0.12),
+        form: "blur-max-length N",
+        meaning: "the longest smear, as a share of the picture's height, 0 to 0.12 (default 0.06); \
+                  longer ones are cut short",
+        example: "blur-max-length 0.04",
+    },
+    Info {
+        name: "blur-source",
+        shape: Shape::Word(&["both", "camera", "objects"]),
+        form: "blur-source both|camera|objects",
+        meaning: "whose movement smears: the camera's and the objects' (the default), only what the camera's \
+                  movement does to a still world, or only what moves in the world",
+        example: "blur-source camera",
+    },
 ];
 
 impl FilmValue {
-    pub const ALL: [FilmValue; 55] = [
+    pub const ALL: [FilmValue; 59] = [
         FilmValue::Exposure,
         FilmValue::Tonemap,
         FilmValue::WhiteBalance,
@@ -562,6 +600,10 @@ impl FilmValue {
         FilmValue::BladeRotation,
         FilmValue::MaxBlur,
         FilmValue::DofRings,
+        FilmValue::ShutterAngle,
+        FilmValue::BlurSamples,
+        FilmValue::BlurMaxLength,
+        FilmValue::BlurSource,
     ];
 
     fn info(self) -> &'static Info {
@@ -654,6 +696,10 @@ impl FilmValue {
             BladeRotation => num(film.dof.blade_rotation),
             MaxBlur => num(film.dof.max_blur),
             DofRings => num(film.dof.rings),
+            ShutterAngle => num(film.blur.shutter),
+            BlurSamples => num(film.blur.samples),
+            BlurMaxLength => num(film.blur.max_length),
+            BlurSource => Value::Name(film.blur.source.name().into()),
         }
     }
 
@@ -668,6 +714,7 @@ impl FilmValue {
             (AntiAliasing, Value::Name(name)) => {
                 film.antialiasing = Method::from_name(name).unwrap_or(film.antialiasing)
             }
+            (BlurSource, Value::Name(name)) => film.blur.source = Source::from_name(name).unwrap_or(film.blur.source),
             (AutoExposure, Value::Switch(on)) => a.on = *on,
             (NaturalVignette, Value::Switch(on)) => film.lens.natural_vignette = *on,
             (DepthOfField, Value::Switch(on)) => film.dof.on = *on,
@@ -726,6 +773,9 @@ impl FilmValue {
                     BladeRotation => film.dof.blade_rotation = v,
                     MaxBlur => film.dof.max_blur = v,
                     DofRings => film.dof.rings = v,
+                    ShutterAngle => film.blur.shutter = v,
+                    BlurSamples => film.blur.samples = v,
+                    BlurMaxLength => film.blur.max_length = v,
                     _ => {}
                 }
             }
@@ -820,6 +870,10 @@ mod tests {
             Value::numbers(&[0.0]),
             Value::numbers(&[0.015]),
             Value::numbers(&[3.0]),
+            Value::numbers(&[0.0]),
+            Value::numbers(&[13.0]),
+            Value::numbers(&[0.06]),
+            Value::Name("both".into()),
         ];
         assert_eq!(got, want);
     }

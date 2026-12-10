@@ -247,7 +247,7 @@ pub fn weights(jitter: [f32; 2]) -> [f32; 9] {
     w.map(|v| (v / sum) as f32)
 }
 
-fn mul64(a: &Mat4, b: &[[f64; 4]; 4]) -> Mat4 {
+pub(super) fn mul64(a: &Mat4, b: &[[f64; 4]; 4]) -> Mat4 {
     let mut m = Mat4 { m: [[0.0; 4]; 4] };
     for (i, row) in m.m.iter_mut().enumerate() {
         for (j, v) in row.iter_mut().enumerate() {
@@ -258,7 +258,7 @@ fn mul64(a: &Mat4, b: &[[f64; 4]; 4]) -> Mat4 {
 }
 
 /// `m`'s inverse in doubles (Gauss-Jordan with partial pivoting).
-fn inverse64(m: &Mat4) -> [[f64; 4]; 4] {
+pub(super) fn inverse64(m: &Mat4) -> [[f64; 4]; 4] {
     let mut a: [[f64; 8]; 4] = std::array::from_fn(|i| {
         std::array::from_fn(|j| match j {
             0..4 => m.m[i][j] as f64,

@@ -58,7 +58,10 @@ impl Renderer {
         let another_scene = self.shapes.another_scene(scene);
         self.taa.iter_mut().for_each(|h| h.begin_frame(another_scene));
         let models = self.begin_frame(scene, time);
-        let outputs = super::gbuffer::wanted(self.settings.view);
+        // Motion blur needs the frame before's placements too (`blur`).
+        let lit = self.settings.view == super::View::Lit;
+        let outputs = super::gbuffer::wanted(self.settings.view)
+            || (lit && panes.iter().any(|p| p.camera.film.blur.shutter > 0.0));
         self.motion.begin(scene, &models, outputs);
         ms.shadow = clock.elapsed().as_secs_f32() * 1000.0;
         let (width, height) = (self.frame.width, self.frame.height);
@@ -85,6 +88,15 @@ impl Renderer {
             } else {
                 None
             };
+            // Motion blur: this camera against the one it had the frame before (`blur`), without jitter.
+            if self.eyes.len() <= index {
+                self.eyes.resize(index + 1, None);
+            }
+            let blurred = lit && camera.film.blur.shutter > 0.0;
+            let then = std::mem::replace(&mut self.eyes[index], blurred.then_some(camera));
+            let blur = blurred
+                .then(|| super::blur::Plan::of(&camera, then.as_ref(), self.motion.moved, (area[2], area[3])))
+                .flatten();
             // A temporal camera draws jittered (`taa`); its sun zones above came from the camera as it is.
             let temporal = self.settings.antialias
                 && self.settings.view == super::View::Lit
@@ -117,6 +129,7 @@ impl Renderer {
                 screen: &mut self.screen,
                 taa,
                 dof: &mut self.dof,
+                blur: blur.map(|p| (p, &mut self.blur)),
                 fog: &mut self.fog,
             };
             let what = (&camera, pane.hide);

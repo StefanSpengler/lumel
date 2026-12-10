@@ -342,7 +342,7 @@ pub const MAX_TIMER: f32 = 3600.0;
 pub const MAX_SECONDS: f32 = 600.0;
 
 /// The camera properties before the rig's own list ([`RigValue::ALL`] follows them in [`CameraValue::ALL`]).
-const FIRST: [CameraValue; 77] = [
+const FIRST: [CameraValue; 81] = [
     CameraValue::Fov,
     CameraValue::Distance,
     CameraValue::Offset,
@@ -420,6 +420,10 @@ const FIRST: [CameraValue; 77] = [
     CameraValue::Film(FilmValue::BladeRotation),
     CameraValue::Film(FilmValue::MaxBlur),
     CameraValue::Film(FilmValue::DofRings),
+    CameraValue::Film(FilmValue::ShutterAngle),
+    CameraValue::Film(FilmValue::BlurSamples),
+    CameraValue::Film(FilmValue::BlurMaxLength),
+    CameraValue::Film(FilmValue::BlurSource),
 ];
 
 impl CameraValue {

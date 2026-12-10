@@ -33,7 +33,8 @@ const FILM: &str = "  exposure -1.5\n  tonemap neutral\n  white-balance 3200\n  
                     shadows-tint 0.9 1 1.1\n  split-balance 20\n  saturation 1.3\n  dither 2\n  vignette 0.3\n  \
                     natural-vignette on\n  distortion -0.1 0.02\n  panini 0.5\n  anti-aliasing taa\n  \
                     taa-feedback 0.94\n  taa-sharpen 0.4\n  depth-of-field on\n  f-stop 1.8\n  \
-                    focus-distance 4.5\n  aperture-blades 6\n";
+                    focus-distance 4.5\n  aperture-blades 6\n  shutter-angle 180\n  blur-samples 9\n  \
+                    blur-max-length 0.04\n  blur-source objects\n";
 
 #[test]
 fn film_lines_reach_the_camera_the_frame_draws_with() {
@@ -62,6 +63,12 @@ fn film_lines_reach_the_camera_the_frame_draws_with() {
         taa_feedback: 0.94,
         taa_sharpen: 0.4,
         dof: crate::render::dof::Dof { on: true, f_stop: 1.8, focus_distance: 4.5, blades: 6.0, ..Default::default() },
+        blur: crate::render::blur::Blur {
+            shutter: 180.0,
+            samples: 9.0,
+            max_length: 0.04,
+            source: crate::render::blur::Source::Objects,
+        },
     };
     assert_eq!(game.view(&player).film, want, "a min above the default max still goes in");
     let (plain, player) = start(&scene(""));

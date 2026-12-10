@@ -150,6 +150,8 @@
 //!   again only when the key changes; `spot_shadows_tests.rs`
 //! - `post.rs`: full-image effects on the 8-bit image: fxaa
 //! - `dof.rs`: depth of field: Dof, Plan (the lens, the samples), the half-resolution gather; `dof_tests.rs`
+//! - `blur.rs`: motion blur: Blur, Plan, the velocity, tile and gather maths; `blur_apply.rs` its passes,
+//!   `blur_objects.rs` the objects' motion drawn once more; `blur_tests.rs`
 //! - `taa.rs`: temporal anti-aliasing: Method, jitter, History (per pane, kept), Plan, resolve; `taa_tests.rs`
 //! - `debug.rs`: View (lit, depth, normals, shadow, objects, cascades, roughness, motion): debug pixel colors, object palette
 //! - `gbuffer.rs`: each pixel's normal, roughness and motion as the card
@@ -224,6 +226,11 @@ pub(crate) mod atmosphere;
 #[cfg(test)]
 mod atmosphere_tests;
 pub mod bloom;
+pub mod blur;
+pub(crate) mod blur_apply;
+mod blur_objects;
+#[cfg(test)]
+mod blur_tests;
 pub(crate) mod bounce;
 pub(crate) mod brdf;
 pub(crate) mod cascades;
@@ -397,6 +404,10 @@ pub struct Renderer {
     shapes: taa::Shapes,
     /// Depth of field's buffers, reused by every camera and frame (`dof`).
     dof: dof::Buffers,
+    /// Motion blur's buffers, reused by every camera and frame (`blur_apply`).
+    blur: blur_apply::Buffers,
+    /// Each pane's camera the frame before while it has motion blur (`blur`).
+    eyes: Vec<Option<Camera>>,
     /// The fog's light volume of the camera being drawn (`fog_volume`).
     fog: fog_volume::FogVolume,
 }
@@ -431,6 +442,8 @@ impl Renderer {
             taa: Vec::new(),
             shapes: taa::Shapes::default(),
             dof: dof::Buffers::default(),
+            blur: blur_apply::Buffers::default(),
+            eyes: Vec::new(),
             fog: fog_volume::FogVolume::default(),
         }
     }
@@ -547,6 +560,8 @@ pub(crate) struct Work<'a> {
     taa: Option<(taa::Plan, &'a mut taa::History)>,
     /// Depth of field's buffers (`dof`).
     dof: &'a mut dof::Buffers,
+    /// A moving camera's or world's motion blur: its plan and buffers (`blur`).
+    blur: Option<(blur::Plan, &'a mut blur_apply::Buffers)>,
     /// The fog's light volume (`fog_volume`).
     fog: &'a mut fog_volume::FogVolume,
 }
@@ -580,6 +595,7 @@ fn draw_view(
         screen,
         taa,
         dof,
+        mut blur,
         fog,
     } = work;
     let Target { frame, output, meter } = target;
@@ -595,6 +611,15 @@ fn draw_view(
         let (width, height) = (frame.width, frame.height);
         let aspect = width as f32 / height as f32;
         let view_proj = camera.projection(aspect) * camera.view();
+        // Motion blur: what moves in the world, drawn once more before the light (`blur_objects`).
+        if let (Some((plan, buf)), Some((then, _))) = (blur.as_mut(), before.as_ref()) {
+            if plan.objects && plan.source != blur::Source::Camera {
+                let what = (scene, models, hide, time);
+                blur_objects::draw(geometry, frame, what, (&view_proj, plan), then, threads, &mut buf.objects);
+            } else {
+                buf.clear_objects((width, height));
+            }
+        }
         geometry.threads = threads;
         geometry.begin(view_proj, width, height, Cull::Back);
         // Lit, see-through objects draw after the sky, blended (`translucent`); debug views draw them as any.
@@ -729,6 +754,10 @@ fn draw_view(
         // 4d. Depth of field (`dof`).
         if let Some(plan) = dof::Plan::of(camera, (width, height)).filter(|_| view == View::Lit) {
             dof::apply(&mut frame.hdr, &frame.depth, (width, height), &plan, dof, threads);
+        }
+        // 4e. Motion blur (`blur`).
+        if let Some((plan, buf)) = blur.as_mut() {
+            blur_apply::apply(&mut frame.hdr, &frame.depth, (width, height), plan, buf, threads);
         }
         ms.pixels += lap();
 

@@ -101,6 +101,8 @@ pub struct Film {
     pub taa_sharpen: f32,
     /// Depth of field (`dof`); off by default.
     pub dof: super::dof::Dof,
+    /// Motion blur (`blur`); off by default (`shutter` 0).
+    pub blur: super::blur::Blur,
 }
 
 /// White balance that changes nothing.
@@ -123,6 +125,7 @@ impl Default for Film {
             taa_feedback: 0.9,
             taa_sharpen: 0.2,
             dof: Default::default(),
+            blur: Default::default(),
         }
     }
 }
