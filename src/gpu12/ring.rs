@@ -65,6 +65,11 @@ impl Ring {
         (self.slot, self.head) = (slot, 0);
     }
 
+    /// True when `bytes` fit in what this frame's part has left: written there, they don't grow the ring.
+    pub fn fits(&self, bytes: u64) -> bool {
+        self.head.next_multiple_of(16) + bytes <= self.part
+    }
+
     /// Room for `bytes` at `align`, growing the ring if this frame's part is full.
     fn room(&mut self, device: &Device, frames: &mut Frames, bytes: u64, align: u64) -> Result<u64, String> {
         let start = self.head.next_multiple_of(align);

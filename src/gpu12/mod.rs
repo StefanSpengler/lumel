@@ -53,6 +53,7 @@
 //! - `pipelines.rs`: the root signature and every pass's pipeline state
 //! - `warm.rs`: the device and every pipeline state made up front, on several threads, early
 //! - `meshes.rs`, `images.rs`, `tables.rs`: meshes, images, material and split-sum tables
+//! - `pool.rs`: the meshes' memory: a few big buffers cut into ranges, given back after the fence
 //! - `targets.rs`: light, colors, depth, mask, output; reading pixels back
 //! - `ui.rs`: what goes over the output (boxes, marks, UI rectangles) and those passes' pipelines
 //! - `ui_shapes.rs`: the UI's shapes and groups; `text.rs`: text and its glyph atlases
@@ -90,6 +91,7 @@ mod occlusion;
 mod outputs;
 mod passes;
 mod pipelines;
+mod pool;
 pub mod probe;
 pub mod ray_cutout;
 pub mod ray_reference;
@@ -154,6 +156,8 @@ pub struct Usage {
     /// Shader-visible descriptors the last frame wrote.
     pub tables: usize,
     pub structures: usize,
+    /// Blocks of card memory the meshes' ranges are cut from.
+    pub mesh_blocks: usize,
 }
 
 pub struct D3d12Renderer {
@@ -555,6 +559,7 @@ impl D3d12Renderer {
             ring_bytes: self.ring.part(),
             tables: self.descriptors.used_this_frame() as usize,
             structures: self.accel.as_ref().map_or(0, accel::Accel::count),
+            mesh_blocks: self.meshes.blocks(),
         }
     }
 }

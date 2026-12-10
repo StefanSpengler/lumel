@@ -68,9 +68,9 @@ const BENCH_FRAMES: usize = 120;
 const OVER: &[(&str, f64, &str)] = &[
     (
         "anim-crowd.scene",
-        30.0,
-        "the first frames after 99 figures spawn: 7-21 ms of drawing (each posed copy's first upload, \
-         src/gpu12/meshes.rs: perf/gpu-1); steady 2.4 ms",
+        20.0,
+        "99 figures posing 300 mesh copies every step (3.3 MB of vertices a frame): p99 8-11 ms; the first \
+         frame after they spawn 10-16 ms (4-5 ms of step, then their 5.8 MB first upload: perf/gpu-1)",
     ),
     (
         "stress-game-run.txt",

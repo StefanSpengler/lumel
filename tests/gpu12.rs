@@ -280,6 +280,43 @@ fn nothing_alive_grows_over_resizes_and_scene_switches() {
     }
 }
 
+/// The demo world plus 300 meshes of its own (spheres or boxes, each a different size).
+fn many_meshes(spheres: bool) -> Scene {
+    use lumel::mesh::Mesh;
+    let mut scene = World::Demo.build(None);
+    for i in 0..300 {
+        let size = 0.05 + i as f32 * 0.0005;
+        let mesh = if spheres { Mesh::uv_sphere(size, 6 + i % 5, 8) } else { Mesh::cube(size * 2.0) };
+        let id = scene.add_mesh(mesh);
+        let material = scene.objects[0].material.clone();
+        let (x, z) = ((i % 20) as f32 * 0.3 - 3.0, (i / 20) as f32 * -0.3);
+        scene.add(lumel::scene::Object::new(id, material).at(x, 0.4, z));
+    }
+    scene
+}
+
+#[test]
+fn new_meshes_take_ranges_of_a_few_blocks_and_gone_ones_are_reused() {
+    let Some(mut gpu) = open12(settings(View::Lit), false) else { return };
+    let camera = World::Demo.default_camera();
+    let mut blocks = Vec::new();
+    for round in 0..10 {
+        // A fresh build each time: another meshes id, so all 300 go and come again.
+        gpu.render(&many_meshes(round % 2 == 0), &camera, TIME).unwrap();
+        gpu.finish().unwrap();
+        blocks.push(gpu.usage().mesh_blocks);
+    }
+    // 600 meshes' worth of ranges (each a buffer of its own before) live in at most 2 blocks: one
+    // drawn from, one whose ranges wait for the card; given back, they are taken again.
+    assert!(blocks.iter().all(|&b| b <= 2), "blocks held each round: {blocks:?}");
+    assert_eq!(blocks[4..], blocks[2..8], "blocks held stop changing: {blocks:?}");
+    // Ranges taken again hold the right bytes: the same picture as a fresh renderer's.
+    let mut fresh = open12(settings(View::Lit), false).unwrap();
+    fresh.render(&many_meshes(false), &camera, TIME).unwrap();
+    gpu.render(&many_meshes(false), &camera, TIME).unwrap();
+    assert!(gpu.pixels().unwrap() == fresh.pixels().unwrap(), "reused ranges draw what new ones do");
+}
+
 #[test]
 fn a_big_worlds_first_frame_does_not_size_the_ring() {
     let Some(mut gpu) = open12(settings(View::Lit), false) else { return };

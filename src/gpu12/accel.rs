@@ -216,7 +216,7 @@ impl D3d12Renderer {
         self.list_state();
         self.ring.begin(self.frames.slot);
         self.descriptors.begin(self.frames.slot);
-        if self.meshes.sync(&self.device, &mut self.frames, scene)? {
+        if self.meshes.sync(&self.device, (&mut self.frames, &mut self.ring), scene)? {
             // New shapes: the batches the next frame draws are planned anew.
             self.instances = crate::gpu::instances::Instances::default();
         }

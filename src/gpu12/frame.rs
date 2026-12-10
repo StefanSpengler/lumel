@@ -49,7 +49,7 @@ impl D3d12Renderer {
         self.begin_frame()?;
         let outputs = crate::gpu::gbuffer::wanted(self.settings.view);
         self.meshes.keep_before = outputs;
-        let another_scene = self.meshes.sync(&self.device, &mut self.frames, scene)?;
+        let another_scene = self.meshes.sync(&self.device, (&mut self.frames, &mut self.ring), scene)?;
         if another_scene {
             self.instances = Instances::default();
         }

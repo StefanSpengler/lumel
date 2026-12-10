@@ -130,6 +130,24 @@ fn the_debug_layer_reports_nothing_with_auto_exposure() {
     assert_eq!(gpu.debug_messages(), Vec::<String>::new());
 }
 
+/// The meshes' blocks change state as a whole (`gpu12::pool`): poses copied over each frame,
+/// the motion view keeping the vertices they replace, scenes switched out and back.
+#[test]
+fn the_debug_layer_reports_nothing_for_poses_and_switched_meshes() {
+    let Some(mut gpu) = open() else { return };
+    gpu.settings.view = View::Motion;
+    let mut scene = World::Demo.build(None);
+    let posed = scene.objects[0].mesh;
+    for i in 0..12 {
+        scene.pose_mesh(posed, |v| v.iter_mut().for_each(|v| v.pos.x += 0.02));
+        // Every fourth frame another world's meshes, then these again: every range goes and comes.
+        let shown = if i % 4 == 3 { World::Textured { objects: 300 }.build(None) } else { scene.clone() };
+        gpu.render(&shown, &World::Demo.default_camera(), i as f32 * 0.1).unwrap();
+    }
+    gpu.pixels().unwrap();
+    assert_eq!(gpu.debug_messages(), Vec::<String>::new());
+}
+
 #[test]
 fn the_debug_layer_reports_nothing_with_boxes_over_many_frames() {
     // More frames than the timer keeps in flight, so reused queries are covered too.
