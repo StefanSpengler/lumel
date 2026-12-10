@@ -206,6 +206,8 @@ mod tests {
     #[test]
     fn the_card_marches_the_same_sky_view_table_as_the_cpu() {
         use crate::render::sky_view::build_view;
+        // A Direct3D 12 device on the card: kept apart from the Vulkan tests (the driver hangs).
+        let _apart = crate::gpuvk::tests::apart(true);
         let mut gpu = super::super::D3d12Renderer::headless(64, 36, Default::default(), false).expect("a device");
         let camera = crate::demo::World::Demo.default_camera();
         for height in [5.0f32, -3.0, 0.5, 9.0, 45.0] {
@@ -226,6 +228,7 @@ mod tests {
         use crate::render::aerial::{build_aerial, AERIAL_FAR};
         let hlsl = include_str!("../gpu/shaders.hlsl");
         assert!(hlsl.contains(&format!("static const float SKY_AERIAL_FAR = {AERIAL_FAR:.1};")));
+        let _apart = crate::gpuvk::tests::apart(true);
         let mut gpu = super::super::D3d12Renderer::headless(64, 36, Default::default(), false).expect("a device");
         let camera = crate::demo::World::Demo.default_camera();
         for height in [5.0f32, -3.0, 40.0] {

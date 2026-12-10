@@ -183,6 +183,8 @@ mod tests {
     fn the_card_builds_the_same_light_volume_as_the_cpu() {
         let (w, h) = (96, 54);
         let settings = crate::render::RenderSettings { threads: 4, ..Default::default() };
+        // A Direct3D 12 device on the card: kept apart from the Vulkan tests (the driver hangs).
+        let _apart = crate::gpuvk::tests::apart(true);
         let mut gpu = super::super::D3d12Renderer::headless(w, h, settings, false).expect("a device");
         let mut cpu = crate::render::Renderer::with_settings(w, h, settings);
         let scene = foggy_demo();
