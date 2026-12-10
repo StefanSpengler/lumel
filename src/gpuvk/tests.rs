@@ -241,11 +241,12 @@ fn a_window_with_no_height_skips_frames_and_shows_again_when_it_grows() {
 }
 
 #[test]
-fn a_window_switches_from_direct3d_11_to_vulkan_and_back() {
+fn a_window_switches_from_direct3d_12_to_vulkan_and_back() {
     use crate::card_switch::{switch, Kind, Opener};
     use crate::gpu12::WindowCard;
     use crate::render::{Pane, View};
-    let _apart = apart(false);
+    // Both APIs: Direct3D 12 beside the other Vulkan tests hangs the driver.
+    let _apart = apart(true);
     if super::pictures::open(super::pictures::settings(View::Lit)).is_none() {
         return;
     }
