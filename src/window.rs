@@ -768,6 +768,8 @@ fn step(
             script.typed.push((script.steps.len(), typed));
         }
         script.steps.push(input);
+        // The state after the step, as `replay` checks it (the same hash, the same walk).
+        script.hashes.push(crate::replay::hash_of(game, player, settings, session));
         // `play` reads at most this many frames, so stop here.
         if script.steps.len() == MAX_FRAMES {
             save_recording(script);
@@ -867,6 +869,7 @@ fn new_recording(
         mode: Some(player.mode),
         walker: (player.mode == Mode::Walk).then_some(player.walker),
         settings: StartSettings::of(settings),
+        engine: Some(crate::replay::ENGINE.to_string()),
         ..Script::default()
     }
 }
@@ -1182,7 +1185,7 @@ fn end_recording_on_reload(mut script: Script, path: &str, old_text: &str) -> St
 fn save_recording(script: &Script) {
     match std::fs::write(RECORDING_FILE, script.to_text()) {
         Ok(()) => println!(
-            "saved {RECORDING_FILE} ({} frames). Replay it: lumel play {RECORDING_FILE} --film film.png",
+            "saved {RECORDING_FILE} ({} frames). Replay it: lumel replay {RECORDING_FILE} (--at N --shot frame.png)",
             script.steps.len()
         ),
         Err(e) => eprintln!("can't write {RECORDING_FILE}: {e}"),
@@ -1398,6 +1401,13 @@ mod tests {
         replay(&mut replayed, &mut replay_player, &mut replay_settings, &script.steps, |f, g, p| {
             assert_eq!((g.summary(), *p), states[f - 1], "step {f} of the recording");
         });
+        // `lumel replay`'s way: every hash the window kept, matched step by step.
+        assert_eq!((script.hashes.len(), script.engine.as_deref()), (300, Some(crate::replay::ENGINE)));
+        let mut make = || Ok((fresh(), Session::none()));
+        let start = crate::replay::Start { camera: scene_file.start_camera(), time: 9.0, settings: Default::default() };
+        let mut replayer = crate::replay::Replayer::new(&script, make().unwrap(), start, &mut make).unwrap();
+        while replayer.step().unwrap() {}
+        assert_eq!((replayer.checked(), replayer.drift), (300, None), "the window's hashes are replay's");
     }
 
     /// The menu scene's UI, its start menu up.
