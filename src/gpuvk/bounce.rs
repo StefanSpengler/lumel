@@ -80,7 +80,8 @@ impl Bounce {
 }
 
 fn atlas(gpu: &mut Gpu, states: &mut States, [w, h, layers]: [usize; 3], format: u32) -> Result<Atlas, String> {
-    let info = ImageCreateInfo::new_2d(format, (w as u32, h as u32), layers as u32, IMAGE_SAMPLED | IMAGE_STORAGE);
+    let usage = IMAGE_SAMPLED | IMAGE_STORAGE | IMAGE_TRANSFER_DST;
+    let info = ImageCreateInfo::new_2d(format, (w as u32, h as u32), layers as u32, usage);
     let image = gpu.image(&info, VIEW_TYPE_2D_ARRAY, ASPECT_COLOR)?;
     let view = image.view;
     Ok(Atlas { id: states.add_image(image, ASPECT_COLOR), view })
@@ -174,9 +175,11 @@ impl VulkanRenderer {
         if remade {
             self.release_bounce_buffers();
             let made = Buffers::make(&mut self.gpu, &mut self.states, count, size)?;
-            // Readable from the start: the lit shading may read them before any tile is made.
-            let first = made.all(Use::ShaderRead);
+            // Readable from the start, and zero (a tile that counts for nothing: its fourth
+            // number is 0): the lit shading may read them before the first tiles are made.
+            let (first, atlases) = (made.all(Use::ShaderRead), (made.light, made.depth));
             self.bounce.buffers = Some(made);
+            self.clear_atlases(atlases)?;
             self.need(&first)?;
         }
         let b = &mut self.bounce;
@@ -218,6 +221,27 @@ impl VulkanRenderer {
             }
         }
         self.need(&[(head.id, Use::ShaderRead), (maps.id, Use::ShaderRead)])
+    }
+
+    /// Fills both atlases with zeros (a new image's contents are undefined).
+    fn clear_atlases(&mut self, (light, depth): (Atlas, Atlas)) -> Result<(), String> {
+        self.need(&[(light.id, Use::CopyTarget), (depth.id, Use::CopyTarget)])?;
+        let cmd = self.cmd()?;
+        for a in [light, depth] {
+            let image = self.states.image(a.id);
+            let range = SubresourceRange {
+                aspect: ASPECT_COLOR,
+                base_mip: 0,
+                mip_count: 1,
+                base_layer: 0,
+                layer_count: image.layers,
+            };
+            // SAFETY: the image is in the transfer destination layout (declared above).
+            unsafe {
+                (self.gpu.device.fns.vkCmdClearColorImage)(cmd, image.handle, LAYOUT_TRANSFER_DST, &[0.0; 4], 1, &range)
+            };
+        }
+        Ok(())
     }
 
     /// The tiles of the probes copied up this frame.

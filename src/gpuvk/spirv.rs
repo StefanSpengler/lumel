@@ -127,8 +127,15 @@ fn folder() -> Result<(PathBuf, Option<PathBuf>), String> {
     Ok((std::env::temp_dir().join("lumel-spirv").join(format!("{key:016x}")), Some(dxc)))
 }
 
-/// Compiles `entry` with `dxc` into `out`.
-fn compile(dxc: &Path, entry: &str, out: &Path) -> Result<(), String> {
+/// True when `entry` reads bounce light's distance tiles (the scene's and the probes' shaders),
+/// so a card that can't filter 32-bit float images needs it compiled with the manual blend.
+fn reads_distance_tiles(entry: &str) -> bool {
+    let text = source_of(entry);
+    std::ptr::eq(text, SCENE_SOURCE) || std::ptr::eq(text, BOUNCE_SOURCE)
+}
+
+/// Compiles `entry` with `dxc` into `out`; `manual`: with `BOUNCE_MANUAL_FILTER` defined.
+fn compile(dxc: &Path, entry: &str, out: &Path, manual: bool) -> Result<(), String> {
     let source_text = source_of(entry);
     let dir = out.parent().expect("a file in a folder");
     std::fs::create_dir_all(dir).map_err(|e| format!("can't make {}: {e}", dir.display()))?;
@@ -139,6 +146,7 @@ fn compile(dxc: &Path, entry: &str, out: &Path) -> Result<(), String> {
     std::fs::write(&source, source_text).map_err(|e| format!("can't write {}: {e}", source.display()))?;
     let run = std::process::Command::new(dxc)
         .args(FLAGS)
+        .args(if manual { &["-D", "BOUNCE_MANUAL_FILTER"][..] } else { &[][..] })
         .args(["-T", &profile(entry), "-E", entry, "-Fo"])
         .arg(&tmp)
         .arg(&source)
@@ -173,33 +181,38 @@ pub fn prepare(entries: &[&str]) -> Result<(), String> {
     let (dxc, dir) = (&dxc, &dir);
     let results: Vec<Result<(), String>> = std::thread::scope(|s| {
         let jobs: Vec<_> =
-            missing.iter().map(|&e| s.spawn(move || compile(dxc, e, &dir.join(format!("{e}.spv"))))).collect();
+            missing.iter().map(|&e| s.spawn(move || compile(dxc, e, &dir.join(format!("{e}.spv")), false))).collect();
         jobs.into_iter().map(|j| j.join().unwrap_or_else(|_| Err("a compiler thread panicked".into()))).collect()
     });
     results.into_iter().collect()
 }
 
-/// Entry point `entry`'s SPIR-V and what it binds, compiled on first use.
-pub fn load(entry: &str) -> Result<std::sync::Arc<Reflected>, String> {
-    if let Some((_, r)) = cache().lock().map_err(|_| "shader cache poisoned")?.iter().find(|(e, _)| e == entry) {
+/// Entry point `entry`'s SPIR-V and what it binds, compiled on first use. `manual`: the
+/// variant that blends bounce light's 32-bit float distance tiles by hand (for a card that
+/// can't filter them); only the shaders that read the tiles differ, and the variant is always
+/// compiled here, never embedded.
+pub fn load(entry: &str, manual: bool) -> Result<std::sync::Arc<Reflected>, String> {
+    let manual = manual && reads_distance_tiles(entry);
+    let key = if manual { format!("{entry}#manual") } else { entry.to_string() };
+    if let Some((_, r)) = cache().lock().map_err(|_| "shader cache poisoned")?.iter().find(|(e, _)| *e == key) {
         return Ok(r.clone());
     }
-    if let Some((_, bytes)) = EMBEDDED.iter().find(|(e, _)| *e == entry) {
+    if let Some((_, bytes)) = EMBEDDED.iter().find(|(e, _)| *e == entry).filter(|_| !manual) {
         let r = std::sync::Arc::new(reflect(&words(bytes)?).map_err(|e| format!("{entry}: {e}"))?);
-        cache().lock().map_err(|_| "shader cache poisoned")?.push((entry.to_string(), r.clone()));
+        cache().lock().map_err(|_| "shader cache poisoned")?.push((key, r.clone()));
         return Ok(r);
     }
     let (dir, dxc) = folder()?;
-    let file = dir.join(format!("{entry}.spv"));
+    let file = dir.join(if manual { format!("{entry}.manual.spv") } else { format!("{entry}.spv") });
     if !file.is_file() {
         match &dxc {
-            Some(dxc) => compile(dxc, entry, &file)?,
+            Some(dxc) => compile(dxc, entry, &file, manual)?,
             None => return Err(format!("{} is missing", file.display())),
         }
     }
     let bytes = std::fs::read(&file).map_err(|e| format!("can't read {}: {e}", file.display()))?;
     let r = std::sync::Arc::new(reflect(&words(&bytes)?).map_err(|e| format!("{entry}: {e}"))?);
-    cache().lock().map_err(|_| "shader cache poisoned")?.push((entry.to_string(), r.clone()));
+    cache().lock().map_err(|_| "shader cache poisoned")?.push((key, r.clone()));
     Ok(r)
 }
 

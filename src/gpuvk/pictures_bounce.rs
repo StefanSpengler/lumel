@@ -68,6 +68,59 @@ fn vulkan_draws_bounce_light_as_direct3d_12_does() {
 }
 
 #[test]
+fn without_float32_filtering_the_shaders_blend_the_distance_tiles_by_hand() {
+    // R32G32_SFLOAT filtering is optional in Vulkan. The fallback (picked over R16G16_SFLOAT,
+    // which would round the mean-squared distances) blends the four texels in the shader; forced
+    // here on a card that could filter, it must draw what Direct3D 12 and Vulkan's own sampler draw.
+    let _apart = super::tests::apart(true);
+    let s = settings(View::Lit);
+    let Ok(mut manual) = VulkanRenderer::headless_with(W, H, s, true) else { return };
+    manual.set_bounce_on_processor(true);
+    let Some(mut sampled) = open(s) else { return };
+    let Ok(mut d12) = D3d12Renderer::headless(W, H, s, false) else { return };
+    d12.set_bounce_on_processor(true);
+    let (scene, camera) = lit("showcase");
+    for r in [&mut manual, &mut sampled] {
+        r.render(&scene, &camera, TIME).unwrap();
+    }
+    d12.render(&scene, &camera, TIME).unwrap();
+    let (m, v, d) = (manual.pixels().unwrap(), sampled.pixels().unwrap(), d12.pixels().unwrap());
+    same("manual distance filter vs Direct3D 12", &d, &m, W).unwrap();
+    same("manual distance filter vs Vulkan's sampler", &v, &m, W).unwrap();
+    // The path is really taken: the card's own picture without bounce differs from it.
+    let mut off = scene.clone();
+    off.env.bounce.on = false;
+    manual.render(&off, &camera, TIME).unwrap();
+    let flat = compare(&m, &manual.pixels().unwrap(), W, 3);
+    assert!(flat.different > W * H / 100, "bounce light changes only {} pixels", flat.different);
+    assert_eq!(manual.debug_messages(), Vec::<String>::new());
+    // And the card in hand is reported either way.
+    eprintln!("this device filters 32-bit float images: {}", sampled.filters_float32_images());
+}
+
+#[test]
+fn a_new_volume_reads_as_no_light_until_its_tiles_are_made() {
+    // The atlases are cleared when made (a new image's contents are undefined): before the first
+    // tiles exist every texel is zero (its fourth number, whether the probe counts, is 0), and
+    // after them some are not.
+    let _apart = super::tests::apart(false);
+    let Some(mut vk) = open(settings(View::Lit)) else { return };
+    let (scene, _) = lit("showcase");
+    vk.begin_frame().unwrap();
+    vk.sync_bounce(&scene, TIME, false).unwrap();
+    let (.., light, depth) = vk.bounce_resources().expect("a volume was made");
+    let texels = |vk: &mut VulkanRenderer| {
+        let a = vk.read_image(light, 8).unwrap();
+        let b = vk.read_image(depth, 8).unwrap();
+        a.iter().chain(&b).filter(|v| **v != 0).count()
+    };
+    assert_eq!(texels(&mut vk), 0, "before any tile exists");
+    vk.begin_frame().unwrap();
+    vk.bounce_tiles_due().unwrap();
+    assert!(texels(&mut vk) > 0, "after the tiles are made");
+}
+
+#[test]
 fn the_card_traces_the_probes_the_processor_traces() {
     let _apart = super::tests::apart(false);
     let Some(mut card) = on_card() else { return };

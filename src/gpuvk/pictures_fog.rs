@@ -49,6 +49,27 @@ fn scene_file(name: &str) -> (Scene, Camera) {
     (file.build(std::path::Path::new("scenes")).unwrap(), file.start_camera())
 }
 
+/// Which pixels differ in some channel by more than `over` levels.
+fn gap(a: &[u32], b: &[u32], over: i32) -> Vec<bool> {
+    let far = |x: u32, y: u32, shift: u32| (((x >> shift) & 255) as i32 - ((y >> shift) & 255) as i32).abs() > over;
+    a.iter().zip(b).map(|(&x, &y)| far(x, y, 0) || far(x, y, 8) || far(x, y, 16)).collect()
+}
+
+/// `mask` grown by `radius` pixels in every direction.
+fn dilate(mask: &[bool], width: usize, radius: usize) -> Vec<bool> {
+    let height = mask.len() / width;
+    let mut out = vec![false; mask.len()];
+    for (i, _) in mask.iter().enumerate().filter(|(_, m)| **m) {
+        let (x, y) = (i % width, i / width);
+        for yy in y.saturating_sub(radius)..=(y + radius).min(height - 1) {
+            for xx in x.saturating_sub(radius)..=(x + radius).min(width - 1) {
+                out[yy * width + xx] = true;
+            }
+        }
+    }
+    out
+}
+
 fn eye(y: f32, z: f32, look: Vec3) -> Camera {
     Camera::new(Vec3::new(0.0, y, z)).looking_at(look)
 }
@@ -93,10 +114,17 @@ fn vulkan_draws_the_fog_as_direct3d_12_does() {
             clear.env.fog.light = 0.0;
             vk.render(&clear, &camera, TIME).unwrap();
             d12.render(&clear, &camera, TIME).unwrap();
-            let base = crate::compare::compare(&d12.pixels().unwrap(), &vk.pixels().unwrap(), W, 3);
-            let with = crate::compare::compare(&a, &b, W, 3);
-            if with.different > base.different {
-                bad.push(format!("fog cottage: {} pixels, {} without fog", with.different, base.different));
+            // Where, not how many: every pixel the fog leaves apart by over 3 levels lies within
+            // 2 pixels of one that differs at all without it.
+            let base = dilate(&gap(&d12.pixels().unwrap(), &vk.pixels().unwrap(), 0), W, 2);
+            let with = gap(&a, &b, 3);
+            let outside = with.iter().zip(&base).filter(|(w, b)| **w && !**b).count();
+            eprintln!(
+                "fog cottage: {} pixels differ, {outside} outside the fog-off differences",
+                with.iter().filter(|w| **w).count()
+            );
+            if outside > 0 {
+                bad.push(format!("fog cottage: {outside} differing pixels where the picture without fog agrees"));
             }
             continue;
         }
@@ -104,6 +132,20 @@ fn vulkan_draws_the_fog_as_direct3d_12_does() {
         assert_eq!(vk.debug_messages(), Vec::<String>::new());
     }
     assert!(bad.is_empty(), "{bad:?}");
+}
+
+#[test]
+fn the_cottage_check_sees_where_pictures_differ_not_only_how_many() {
+    // Two pictures of 8 x 8 that differ on 2 pixels: the same count in another place is outside
+    // the first one's (dilated) differences.
+    let (a, mut b, mut c) = (vec![0u32; 64], vec![0u32; 64], vec![0u32; 64]);
+    (b[9], b[10]) = (50, 50);
+    (c[9], c[54]) = (50, 50);
+    let base = dilate(&gap(&a, &b, 0), 8, 1);
+    let outside = |m: Vec<bool>| m.iter().zip(&base).filter(|(w, b)| **w && !**b).count();
+    assert_eq!(outside(gap(&a, &b, 3)), 0, "the same places");
+    assert_eq!(outside(gap(&a, &c, 3)), 1, "the same size, a patch elsewhere");
+    assert_eq!(gap(&a, &b, 60).iter().filter(|g| **g).count(), 0, "under the threshold");
 }
 
 #[test]

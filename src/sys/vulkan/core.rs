@@ -338,6 +338,20 @@ pub struct QueueFamilyProperties {
     pub min_image_transfer_granularity: [u32; 3],
 }
 
+/// `VkFormatProperties`: what a format supports in each tiling and in buffers.
+#[repr(C)]
+#[derive(Clone, Copy, Default, Debug)]
+pub struct FormatProperties {
+    pub linear_tiling: u32,
+    pub optimal_tiling: u32,
+    pub buffer: u32,
+}
+
+/// `VkFormatFeatureFlagBits` the renderer asks about.
+pub const FORMAT_FEATURE_SAMPLED_IMAGE: u32 = 0x1;
+pub const FORMAT_FEATURE_STORAGE_IMAGE: u32 = 0x2;
+pub const FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR: u32 = 0x1000;
+
 /// Severity bits of the debug messenger: warnings and errors.
 pub const DEBUG_SEVERITY_WARNING: u32 = 0x100;
 pub const DEBUG_SEVERITY_ERROR: u32 = 0x1000;

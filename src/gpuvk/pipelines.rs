@@ -259,10 +259,13 @@ pub struct Pipelines {
     shared: Vec<Shared>,
     made: Vec<Option<Pipe>>,
     computes: Vec<(&'static str, Pipe)>,
+    /// The shaders that read bounce light's distance tiles blend them by hand (`spirv::load`).
+    manual: bool,
 }
 
 impl Pipelines {
-    pub fn new(gpu: &Gpu) -> Result<Pipelines, String> {
+    /// `manual`: the card can't filter 32-bit float images, or a check forces the same path.
+    pub fn new(gpu: &Gpu, manual: bool) -> Result<Pipelines, String> {
         let info = SamplerCreateInfo {
             s_type: ST_SAMPLER_CREATE_INFO,
             next: std::ptr::null(),
@@ -282,7 +285,7 @@ impl Pipelines {
             unnormalized: FALSE,
         };
         let sampler = gpu.device.sampler(&info)?;
-        Ok(Pipelines { sampler, shared: Vec::new(), made: vec![None; PSO_COUNT], computes: Vec::new() })
+        Ok(Pipelines { sampler, shared: Vec::new(), made: vec![None; PSO_COUNT], computes: Vec::new(), manual })
     }
 
     /// The layouts for shaders binding `bindings` (each with its stages), made once per distinct set.
@@ -348,7 +351,7 @@ impl Pipelines {
         if let Some((_, p)) = self.computes.iter().find(|(e, _)| *e == entry) {
             return Ok(p.clone());
         }
-        let cs = spirv::load(entry)?;
+        let cs = spirv::load(entry, self.manual)?;
         let key = cs.bindings.iter().map(|b| (*b, STAGE_COMPUTE)).collect();
         let (set_layout, layout, bindings) = {
             let s = self.layouts(gpu, key)?;
@@ -393,8 +396,8 @@ impl Pipelines {
 
     fn make(&mut self, gpu: &Gpu, p: Pso) -> Result<Pipe, String> {
         let f = fixed(p);
-        let vs = spirv::load(f.vs)?;
-        let ps = f.ps.map(spirv::load).transpose()?;
+        let vs = spirv::load(f.vs, self.manual)?;
+        let ps = f.ps.map(|ps| spirv::load(ps, self.manual)).transpose()?;
         let mut key: Vec<(Binding, u32)> = vs.bindings.iter().map(|b| (*b, STAGE_VERTEX)).collect();
         for b in ps.iter().flat_map(|ps| ps.bindings.iter()) {
             match key.iter_mut().find(|k| k.0.binding == b.binding) {

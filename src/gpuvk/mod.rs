@@ -195,12 +195,25 @@ impl VulkanRenderer {
     /// An error where there is no Vulkan 1.3 device with what it needs, or no dxc to
     /// compile the shaders with (`LUMEL_DXC`) and no compiled ones (`LUMEL_SPIRV`).
     pub fn headless(width: usize, height: usize, settings: RenderSettings) -> Result<Self, String> {
+        Self::headless_with(width, height, settings, false)
+    }
+
+    /// [`VulkanRenderer::headless`], with `manual_depth_filter` forcing the path a card takes
+    /// when it can't filter 32-bit float images (bounce light's distance tiles blended by hand
+    /// in the shaders). Cards that can't filter them take it on their own.
+    pub fn headless_with(
+        width: usize,
+        height: usize,
+        settings: RenderSettings,
+        manual_depth_filter: bool,
+    ) -> Result<Self, String> {
         assert!(width > 0 && height > 0, "the picture needs at least one pixel");
         spirv::prepare(&pipelines::ENTRIES)?;
         let validation = std::env::var_os("LUMEL_GPU_DEBUG").is_some();
         let mut gpu = Gpu::new(GpuOptions { validation })?;
         let mut ring = Ring::new(&mut gpu)?;
-        let mut pipes = match Pipelines::new(&gpu) {
+        let manual = manual_depth_filter || !gpu.filters_float32;
+        let mut pipes = match Pipelines::new(&gpu, manual) {
             Ok(p) => p,
             Err(e) => {
                 ring.release(&mut gpu);
@@ -282,6 +295,11 @@ impl VulkanRenderer {
 
     pub(super) fn targets_ref(&self) -> &Targets {
         self.targets.as_ref().expect("targets exist outside resize")
+    }
+
+    /// Whether the device filters 32-bit float images (else bounce light's shaders blend by hand).
+    pub fn filters_float32_images(&self) -> bool {
+        self.gpu.filters_float32
     }
 
     pub fn adapter(&self) -> &str {

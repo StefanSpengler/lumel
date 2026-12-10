@@ -57,6 +57,9 @@ pub struct Gpu {
     pub ray_tracing: bool,
     /// Scratch buffers for structure builds start on this many bytes.
     pub scratch_align: u64,
+    /// Whether 32-bit float images (bounce light's distance tiles) can be sampled with the
+    /// linear filter: optional in Vulkan. Without it the shaders blend the four texels by hand.
+    pub filters_float32: bool,
 }
 
 impl Gpu {
@@ -167,6 +170,9 @@ impl Gpu {
         };
         let device = Device::new(&instance, pd, &info, (swapchain, ray_tracing))?;
         let (props, accel) = instance.properties(pd, ray_tracing);
+        let wanted =
+            FORMAT_FEATURE_SAMPLED_IMAGE | FORMAT_FEATURE_STORAGE_IMAGE | FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR;
+        let filters_float32 = instance.format_features(pd, FORMAT_R32G32_SFLOAT) & wanted == wanted;
         let queue = device.queue(family, 0);
         // On an error the device drops before the instance (locals drop in reverse).
         let frames = Frames::new(&device, queue, family)?;
@@ -179,6 +185,7 @@ impl Gpu {
             limits: props.limits,
             ray_tracing,
             scratch_align: (accel.min_scratch_offset_alignment as u64).max(1),
+            filters_float32,
             device,
             instance,
         })

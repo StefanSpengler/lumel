@@ -208,7 +208,7 @@ mod tests {
             eprintln!("spirv skipped: no compiler");
             return;
         }
-        let vs = super::super::spirv::load("vs_scene").expect("vs_scene compiles");
+        let vs = super::super::spirv::load("vs_scene", false).expect("vs_scene compiles");
         assert_eq!(vs.stage, STAGE_VERTEX);
         // POSITION, NORMAL, TEXCOORD and the instance's OBJECT number all have places.
         for s in ["POSITION", "NORMAL", "OBJECT"] {
@@ -222,7 +222,7 @@ mod tests {
         );
         let rows = Binding { binding: 32 + 96, kind: DESCRIPTOR_UNIFORM_TEXEL_BUFFER, count: 1 };
         assert!(vs.bindings.contains(&rows), "{:?}", vs.bindings);
-        let cs = super::super::spirv::load("cs_bloom_down").expect("cs_bloom_down compiles");
+        let cs = super::super::spirv::load("cs_bloom_down", false).expect("cs_bloom_down compiles");
         assert_eq!(cs.stage, STAGE_COMPUTE);
         assert!(cs.local_size.iter().all(|&n| n >= 1), "{:?}", cs.local_size);
         assert!(

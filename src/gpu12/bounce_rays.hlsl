@@ -100,6 +100,26 @@ float2 bounce_oct(float3 d) {
     return e;
 }
 
+// A distance tile's texels between texels. With BOUNCE_MANUAL_FILTER (Vulkan on a card that can't
+// filter 32-bit float images) the four texels are blended by hand, as the sampler blends them.
+float2 bounce_depth_at(float3 uv) {
+#ifdef BOUNCE_MANUAL_FILTER
+    uint w, h, layers;
+    bounce_depth.GetDimensions(w, h, layers);
+    int2 last = int2(w, h) - 1;
+    float2 p = uv.xy * float2(w, h) - 0.5;
+    int2 i = (int2)floor(p);
+    float2 f = p - floor(p);
+    float2 a = bounce_depth.Load(int4(clamp(i, 0, last), (int)uv.z, 0));
+    float2 b = bounce_depth.Load(int4(clamp(i + int2(1, 0), 0, last), (int)uv.z, 0));
+    float2 c = bounce_depth.Load(int4(clamp(i + int2(0, 1), 0, last), (int)uv.z, 0));
+    float2 d = bounce_depth.Load(int4(clamp(i + int2(1, 1), 0, last), (int)uv.z, 0));
+    return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
+#else
+    return bounce_depth.SampleLevel(image_sampler, uv, 0.0);
+#endif
+}
+
 // The light from around at a surface (shade's fill before occlusion): the sky light `sky`, or inside
 // the bounce volume what its 8 nearest probes hold (Volume::sample, same steps in the same order):
 // per probe one filtered read of its light tile toward n and one of its distance tile toward p.
@@ -140,7 +160,7 @@ float3 bounce_fill(float3 sky, float3 p, float3 geo, float3 n, float3 v) {
         float wrap = (dot(dir, geo) + 1.0) * 0.5;
         float w = wrap * wrap + 0.2;
         float2 along = 1.0 + (bounce_oct(-dir) * 0.5 + 0.5) * 8.0;
-        float2 m = bounce_depth.SampleLevel(image_sampler, float3((tile + along) * h4.xy, cell.z), 0.0);
+        float2 m = bounce_depth_at(float3((tile + along) * h4.xy, cell.z));
         float variance = abs(m.x * m.x - m.y);
         float d = max(dist - m.x, 0.0);
         float chebyshev = variance / (variance + d * d);

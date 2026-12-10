@@ -228,6 +228,14 @@ impl Instance {
         (p.properties, a)
     }
 
+    /// What `format` supports in optimal tiling (`FORMAT_FEATURE_*` bits).
+    pub fn format_features(&self, pd: VkPhysicalDevice, format: u32) -> u32 {
+        let mut p = FormatProperties::default();
+        // SAFETY: one out struct.
+        unsafe { (self.fns.vkGetPhysicalDeviceFormatProperties)(pd, format, &mut p) };
+        p.optimal_tiling
+    }
+
     pub fn memory(&self, pd: VkPhysicalDevice) -> PhysicalDeviceMemoryProperties {
         let mut m = PhysicalDeviceMemoryProperties::default();
         // SAFETY: one out struct.

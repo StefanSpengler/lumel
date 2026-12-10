@@ -38,6 +38,7 @@ table!(
         vkEnumeratePhysicalDevices: fn(VkInstance, *mut u32, *mut VkPhysicalDevice) -> i32;
         vkGetPhysicalDeviceProperties2: fn(VkPhysicalDevice, *mut PhysicalDeviceProperties2);
         vkGetPhysicalDeviceFeatures2: fn(VkPhysicalDevice, *mut PhysicalDeviceFeatures2);
+        vkGetPhysicalDeviceFormatProperties: fn(VkPhysicalDevice, u32, *mut FormatProperties);
         vkGetPhysicalDeviceMemoryProperties: fn(VkPhysicalDevice, *mut PhysicalDeviceMemoryProperties);
         vkGetPhysicalDeviceQueueFamilyProperties: fn(VkPhysicalDevice, *mut u32, *mut QueueFamilyProperties);
         vkEnumerateDeviceExtensionProperties: fn(VkPhysicalDevice, *const c_char, *mut u32, *mut ExtensionProperties) -> i32;

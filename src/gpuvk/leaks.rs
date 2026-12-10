@@ -205,6 +205,14 @@ fn run(name: &str, rounds: usize, judge_private: bool) {
             let (other_camera, mut big) = (World::Demo.default_camera(), false);
             let mut made = VulkanRenderer::headless(320, 180, settings(View::Lit)).expect("checked by the parent");
             made.set_bounce_on_processor(name != "bounce");
+            if name == "bounce" {
+                if !made.can_trace() {
+                    // Said out loud, never a quiet pass on the processor's path alone.
+                    println!("vulkan leak cycle bounce: SKIPPED, this device has no ray queries");
+                    return;
+                }
+                assert!(made.bounce_on_card(), "the bounce cycle must trace on the card");
+            }
             growth(rounds, &mut Some(made), |r| {
                 let r = r.as_mut().unwrap();
                 for scene in [&on, &off, &on] {
