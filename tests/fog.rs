@@ -117,8 +117,8 @@ fn the_cards_hold_the_volume_only_while_drawn_and_only_as_big_as_the_picture_nee
     let (lit, unlit, empty) =
         (world("fog-density 0.05\nfog-light 1"), world("fog-density 0.05"), world("fog-density 0\nfog-light 1"));
     let camera = Camera::new(Vec3::new(0.0, 1.6, 0.0)).looking_at(Vec3::new(0.0, 1.0, -10.0));
-    // High: 8-pixel columns, 96 slices (97 texels a column).
-    let texels = |w: usize, h: usize| w.div_ceil(8) * h.div_ceil(8) * 97;
+    // High: 8-pixel columns, 64 slices (65 texels a column).
+    let texels = |w: usize, h: usize| w.div_ceil(8) * h.div_ceil(8) * 65;
     let mut d12 = D3d12Renderer::headless(640, 360, s, false).expect("a device opens");
     let mut draw = |scene: &Scene, (w, h): (usize, usize)| {
         d12.resize(w, h).unwrap();

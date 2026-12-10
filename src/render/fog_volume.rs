@@ -1,29 +1,46 @@
 //! The fog's light volume (light shafts): for one camera, the light the fog
 //! scatters toward the eye and what it lets through, along a ray per
-//! column of the picture, at slice ends spaced as squares (fine near the
-//! camera, coarse far, as `aerial`), out to the fog's `distance`.
+//! column of the picture, at slice ends spaced as a share of their depth
+//! ([`slice_depth`]: thinnest near the camera), out to the fog's `distance`.
 //!
-//! Why this way (froxels without history): one small volume lights every
-//! surface, see-through object and the sky with the same numbers, the sun's
-//! shadow comes from the zones the surfaces already use and the lamps from
-//! the view's clusters, and the cost depends on the grid, not the picture.
-//! Without temporal reprojection nothing ghosts or depends on earlier
-//! frames; instead each slice takes `samples` fixed points spread over its
-//! own depth (no jitter, no noise), so shafts stay put and never flicker.
-//! Should temporal anti-aliasing want to denoise a coarser volume later, the
-//! points' place in the slice is the one thing to offset by frame number.
+//! Why this way (froxels, Wronski 2014, Hillaire 2015, without history):
+//! one small volume lights every surface, see-through object and the sky
+//! with the same numbers, the sun's shadow comes from the zones the
+//! surfaces already use and the lamps from the view's clusters, and the
+//! cost depends on the grid, not the picture. A shadow's edge inside a
+//! beam is far thinner than a slice, so where one point per slice lands
+//! decides whether a column sees it: points at the same depths in every
+//! column turned that into stripes a column wide, and too few slices let
+//! light behind a wall into the slice in front of it. So the slices are
+//! exponential, and each column's points sit at one of three offsets a
+//! third of their stretch apart, shifted from row to row ([`interleave`]);
+//! each slice then takes its light from the three columns around it in
+//! its row (interleaved sampling, Keller and Heidrich 2001): three times
+//! the points for the cost of one, spread over about a column. Only the
+//! light is gathered, per share of the light hidden: the density is smooth
+//! and stays each column's own. Only along the row: the rows below the
+//! horizon run into the ground, where the sun's maps say shadow, and
+//! gathered across rows that darkened the fog over far ground. Every
+//! number is a fixed function of the column, so one picture is as clean
+//! as the thousandth, nothing flickers or ghosts, and no history is kept
+//! (a reprojected volume needs one, ghosts behind moving lamps and gives a
+//! single picture nothing).
 //!
-//! Per column: a slice `k` from depth `far ((k-1)/S)²` to `far (k/S)²`;
-//! at each of its points the density (`fog::density`), the sun times its
-//! phase and shadow, each lamp of that point's cluster times its falloff,
-//! cone, phase, spot shadow and `volumetric` strength; integrated over the
-//! point's stretch in closed form (light `L (1 - e^-σh)`). The slice's
-//! light (times `light` and the albedo) and optical depth then sum front
-//! to back: texel `k` holds the light scattered between the eye and slice
-//! end `k`, and what the fog lets through to there (texel 0: none, all).
+//! Per column: a slice `k` from [`slice_depth`] `k` to `k + 1`; at each of
+//! its points the density (`fog::density`), the sun times its phase and
+//! shadow, each lamp of that point's cluster times its falloff, cone,
+//! phase, spot shadow and `volumetric` strength; integrated over the
+//! point's stretch in closed form (light `L (1 - e^-σh)`): the slice's own
+//! light (times `light` and the albedo) and the share it hides. With the
+//! light gathered, they sum front to back: texel `k` holds the light
+//! scattered between the eye and slice end `k`, and what the fog lets
+//! through to there (texel 0: none, all).
 //!
-//! The card builds the same texels (`gpu/fog.rs`: `cs_fog_light` per
-//! slice, `cs_fog_sum` per column) and samples them the same way.
+//! The card builds the same texels (`gpu12/fog.rs`: `cs_fog_light` per
+//! slice with the gather, `cs_fog_sum` per column) and samples them the
+//! same way.
+
+pub use super::fog_grid::{column_ndc, grid, interleave, slice_depth, slice_of};
 
 use super::clusters::LightGrid;
 use super::fog::{density, phase};
@@ -49,6 +66,8 @@ pub struct FogVolume {
     pub far: f32,
     /// Light scattered (xyz) and let through (w), per column `slices + 1` texels.
     pub texels: Vec<[f32; 4]>,
+    /// Each slice's own light (xyz) and share hidden (w), per column `slices`.
+    segments: Vec<[f32; 4]>,
     /// The sky's light the fog scatters, per unit it hides (`fog::ambient`).
     pub ambient: Vec3,
     /// How far the sky is: the camera's far plane (`fog::sky_seen`).
@@ -66,23 +85,6 @@ pub struct FogLights<'a> {
     pub sky: Vec3,
 }
 
-/// The columns, rows, slices and samples of a `size` picture with the scene's fog quality.
-pub fn grid(env: &Environment, (width, height): (usize, usize)) -> (usize, usize, usize, usize) {
-    let (pixels, slices, samples) = env.fog.quality.grid();
-    (width.div_ceil(pixels).max(1), height.div_ceil(pixels).max(1), slices, samples)
-}
-
-/// Column `i` of `n`'s centre in NDC.
-pub fn column_ndc(i: usize, n: usize) -> f32 {
-    (i as f32 + 0.5) / n as f32 * 2.0 - 1.0
-}
-
-/// Depth of slice end `k` of `slices`, out to `far`.
-pub fn slice_depth(k: usize, slices: usize, far: f32) -> f32 {
-    let t = k as f32 / slices as f32;
-    far * (t * t)
-}
-
 impl FogVolume {
     /// Builds the volume of `camera`'s view of a `size` picture; `false`
     /// (nothing built) when the fog needs none (`Fog::volume`) or the camera is orthographic.
@@ -94,31 +96,49 @@ impl FogVolume {
         lights: FogLights,
         threads: usize,
     ) -> bool {
+        self.build_grid(env, (camera, size), grid(env, size), lights, threads)
+    }
+
+    /// [`build`](Self::build) with `cols` x `rows` columns, `slices` slices and `samples` points in each.
+    pub fn build_grid(
+        &mut self,
+        env: &Environment,
+        (camera, size): (&Camera, (usize, usize)),
+        (cols, rows, slices, samples): (usize, usize, usize, usize),
+        lights: FogLights,
+        threads: usize,
+    ) -> bool {
         if !env.fog.volume(env.fog_density) || camera.parallel().is_some() {
             return false;
         }
         let aspect = size.0 as f32 / size.1 as f32;
-        let (cols, rows, slices, samples) = grid(env, size);
         (self.cols, self.rows, self.slices, self.samples, self.far) = (cols, rows, slices, samples, env.fog.distance);
         (self.eye, self.forward) = (camera.position, camera.forward());
         (self.ambient, self.sky_far) = (lights.sky, camera.far);
         self.view_proj = camera.projection(aspect) * camera.view();
         let rays = camera.ray_basis(aspect);
-        let per_row = cols * (slices + 1);
-        let mut texels = std::mem::take(&mut self.texels);
-        texels.resize(per_row * rows, [0.0; 4]);
+        let (mut segments, mut texels) = (std::mem::take(&mut self.segments), std::mem::take(&mut self.texels));
+        segments.resize(cols * slices * rows, [0.0; 4]);
+        texels.resize(cols * (slices + 1) * rows, [0.0; 4]);
         let this = &*self;
-        let work: Vec<(usize, &mut [[f32; 4]])> = texels.chunks_mut(per_row).enumerate().collect();
+        let work: Vec<(usize, &mut [[f32; 4]])> = segments.chunks_mut(cols * slices).enumerate().collect();
         super::parallel::run_each(work, threads, |(row, out)| {
-            for (col, column) in out.chunks_mut(slices + 1).enumerate() {
+            for (col, column) in out.chunks_mut(slices).enumerate() {
                 this.march(env, &rays, (col, row), &lights, column);
             }
         });
-        self.texels = texels;
+        let work: Vec<(usize, &mut [[f32; 4]])> = texels.chunks_mut(cols * (slices + 1)).enumerate().collect();
+        super::parallel::run_each(work, threads, |(row, out)| {
+            for (col, column) in out.chunks_mut(slices + 1).enumerate() {
+                this.sum(&segments, (col, row), column);
+            }
+        });
+        (self.segments, self.texels) = (segments, texels);
         true
     }
 
-    /// One column's texels, front to back.
+    /// Each column's slices: the light each scatters toward the eye, and the
+    /// share of what comes through it that it hides (`1 - e^-τ`).
     fn march(
         &self,
         env: &Environment,
@@ -127,8 +147,7 @@ impl FogVolume {
         lights: &FogLights,
         out: &mut [[f32; 4]],
     ) {
-        let (x, y) = (column_ndc(col, self.cols), -column_ndc(row, self.rows));
-        let d = rays.forward + rays.right * x + rays.up * y;
+        let d = self.ray(rays, (col, row));
         let len = d.length();
         let dir = d * (1.0 / len);
         let fog = &env.fog;
@@ -136,16 +155,15 @@ impl FogVolume {
         let tint = super::fog::scatter(fog);
         // Unlit (only uneven) it lets through what it lets through, and scatters nothing.
         let lit_by = fog.lit().then_some(lights);
-        let (mut light, mut through) = (Vec3::ZERO, 1.0f32);
-        out[0] = [0.0, 0.0, 0.0, 1.0];
         let n = self.samples as f32;
-        for (k, texel) in out.iter_mut().enumerate().skip(1) {
-            let (z0, z1) = (slice_depth(k - 1, self.slices, self.far), slice_depth(k, self.slices, self.far));
+        let offset = interleave(col, row);
+        for (k, segment) in out.iter_mut().enumerate() {
+            let (z0, z1) = (slice_depth(k, self.slices, self.far), slice_depth(k + 1, self.slices, self.far));
             let dz = (z1 - z0) / n;
             let h = dz * len;
-            let (mut seg, mut kept, mut depth) = (Vec3::ZERO, 1.0f32, 0.0f32);
+            let (mut seg, mut kept) = (Vec3::ZERO, 1.0f32);
             for j in 0..self.samples {
-                let p = self.eye + d * (z0 + (j as f32 + 0.5) * dz);
+                let p = self.eye + d * (z0 + (j as f32 + offset) * dz);
                 let sigma = density(env, p);
                 let lit = lit_by.map_or(Vec3::ZERO, |lights| {
                     let shadow = lights.sun.map_or(1.0, |s| s.sample(p, env.sun_dir));
@@ -154,12 +172,41 @@ impl FogVolume {
                 let e = (-sigma * h).exp();
                 seg += lit * (kept * (1.0 - e));
                 kept *= e;
-                depth += sigma * h;
             }
-            light += seg * tint * through;
-            through *= (-depth).exp();
+            let seg = seg * tint;
+            *segment = [seg.x, seg.y, seg.z, 1.0 - kept];
+        }
+    }
+
+    /// One column's texels, front to back. Each slice keeps its own share
+    /// hidden (the fog's density is smooth: it needs no more points) and
+    /// takes its light per share hidden from its row's three columns around
+    /// it (on the picture), whose points sit a third of their stretch apart
+    /// ([`interleave`]): the shadows' and lamps' edges are what need them.
+    fn sum(&self, segments: &[[f32; 4]], (col, row): (usize, usize), out: &mut [[f32; 4]]) {
+        let (c0, c1) = (col.saturating_sub(1), (col + 1).min(self.cols - 1));
+        let (mut light, mut through) = (Vec3::ZERO, 1.0f32);
+        out[0] = [0.0, 0.0, 0.0, 1.0];
+        for (k, texel) in out.iter_mut().enumerate().skip(1) {
+            let at = |c: usize| segments[(row * self.cols + c) * self.slices + k - 1];
+            let (mut sum, mut hidden) = (Vec3::ZERO, 0.0f32);
+            for c in c0..=c1 {
+                let t = at(c);
+                sum += Vec3::new(t[0], t[1], t[2]);
+                hidden += t[3];
+            }
+            let own = at(col)[3];
+            let seg = if hidden > 0.0 { sum * (own / hidden) } else { Vec3::ZERO };
+            light += seg * through;
+            through *= 1.0 - own;
             *texel = [light.x, light.y, light.z, through];
         }
+    }
+
+    /// Column (`col`, `row`)'s ray through its centre, one metre of depth long.
+    fn ray(&self, rays: &RayBasis, (col, row): (usize, usize)) -> Vec3 {
+        let (x, y) = (column_ndc(col, self.cols), -column_ndc(row, self.rows));
+        rays.forward + rays.right * x + rays.up * y
     }
 
     /// Where the camera is, and its unit forward.
@@ -183,7 +230,7 @@ impl FogVolume {
         let w = if c.w.abs() > 1e-6 { c.w } else { 1e-6 };
         let fx = (c.x / w * 0.5 + 0.5) * self.cols as f32 - 0.5;
         let fy = (0.5 - c.y / w * 0.5) * self.rows as f32 - 0.5;
-        let fz = (self.depth(p) / self.far).clamp(0.0, 1.0).sqrt() * self.slices as f32;
+        let fz = slice_of(self.depth(p), self.far) * self.slices as f32;
         self.texel_at(fx, fy, fz)
     }
 

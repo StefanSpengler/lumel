@@ -57,8 +57,8 @@ pub(super) const ROWS: [Info; 9] = [
         "fog-quality",
         &FogQuality::NAMES,
         "fog-quality low|medium|high",
-        "how finely the fog's light is worked out: low 16-pixel columns and 32 slices, medium 12 and 64 with \
-         two samples each, high 8 and 96; finer is sharper shafts and slower (default medium)",
+        "how finely the fog's light is worked out: low 16-pixel columns and 32 slices, medium 10 and 48 with \
+         two samples each, high 8 and 64 with two; finer is sharper shafts and slower (default medium)",
     ),
     info(
         "fog-noise",

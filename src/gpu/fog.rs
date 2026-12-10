@@ -1,9 +1,10 @@
 //! The fog's light volume on the card (`render::fog_volume`, its notes):
 //! built per pane after the sun's zones and before the lit pass, from the
 //! same inputs as the CPU's. `cs_fog_light` works out every slice of every
-//! column at once (its own light and optical depth, written through u7
-//! into the segments), then `cs_fog_sum` sums each column front to back
-//! into the volume (t74), which the lit, see-through and sky shaders read
+//! column at once (the share it hides and its light gathered over the
+//! three columns around it in its row, written through u7 into the
+//! segments, slice by slice), then `cs_fog_sum` sums each column front to
+//! back into the volume (t74), which the lit, see-through and sky shaders read
 //! (`fogged`, `ps_sky`). The fog's numbers ride in the `Frame` constants
 //! (`constants::fog_rows`; `fog_far` 0: no volume, the shaders take the
 //! closed-form fog alone).

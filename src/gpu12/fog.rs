@@ -21,6 +21,9 @@ const READ: u32 = STATE_PIXEL_SHADER_RESOURCE | STATE_NON_PIXEL_SHADER_RESOURCE;
 const SLOT: usize = crate::gpu::fog::SLOT as usize;
 const SEGMENTS: usize = crate::gpu::fog::SEGMENTS_SLOT as usize;
 const OUT: usize = crate::gpu::fog::OUT_SLOT as usize;
+/// `cs_fog_light`'s group (`FOG_GROUP_X`, `FOG_GROUP_Y`): columns side by
+/// side, all but the two at the ends its own (they only feed the gather), and rows.
+const LIGHT_GROUP: (u32, u32) = (32, 4);
 
 /// A buffer of float4s: the resource, its shader view, its storage view.
 struct Table(Resource, CpuHandle, CpuHandle);
@@ -96,7 +99,8 @@ impl Fog {
         }
         let (segments, volume, _) = self.tables.as_ref().expect("made above");
         let groups = ((cols as u32).div_ceil(8), (rows as u32).div_ceil(8));
-        // The light pass: every slice's own light into the segments.
+        // The light pass: every slice's own share hidden and its light gathered over the
+        // three columns around it in its row, into the segments.
         binds.srv(d, SLOT, None);
         binds.srv(d, SEGMENTS, None);
         binds.uav(d, OUT, Some(segments.2));
@@ -112,7 +116,8 @@ impl Fog {
             list.compute_constants(super::frame::SPOTS_B, spots);
         }
         tables.compute(list);
-        list.dispatch(groups.0, groups.1, slices as u32);
+        let (x, y) = LIGHT_GROUP;
+        list.dispatch((cols as u32).div_ceil(x - 2), (rows as u32).div_ceil(y), slices as u32);
         // The sum: each column front to back into the volume.
         list.barriers(&[
             transition(&segments.0, STATE_UNORDERED_ACCESS, READ),

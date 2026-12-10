@@ -3,7 +3,7 @@
 //! a lit uniform fog, shadows and lamps, and the same texels on any thread count.
 
 use super::fog::{density, fogged, noise_term, optical_depth, phase};
-use super::fog_volume::{slice_depth, FogLights, FogVolume};
+use super::fog_volume::{interleave, slice_depth, slice_of, FogLights, FogVolume};
 use crate::camera::Camera;
 use crate::math::Vec3;
 use crate::scene::{Environment, Fog};
@@ -22,10 +22,12 @@ fn built(env: &Environment, threads: usize) -> FogVolume {
     built_under(env, Vec3::ZERO, threads)
 }
 
-/// The volume with the sky's light `sky` (`fog::ambient`).
+/// The volume with the sky's light `sky` (`fog::ambient`), of a 640x360
+/// picture: each slice's light is gathered over the columns beside it, so
+/// a much coarser grid would mix in the sun's phase from far other ways.
 fn built_under(env: &Environment, sky: Vec3, threads: usize) -> FogVolume {
     let mut v = FogVolume::default();
-    assert!(v.build(env, &camera(), (64, 36), FogLights { sun: None, lamps: None, sky }, threads));
+    assert!(v.build(env, &camera(), (640, 360), FogLights { sun: None, lamps: None, sky }, threads));
     v
 }
 
@@ -210,8 +212,89 @@ fn the_noise_is_fixed_and_stays_near_one() {
 #[test]
 fn slices_are_fine_near_and_end_at_the_reach() {
     assert_eq!(slice_depth(0, 64, 50.0), 0.0);
-    assert_eq!(slice_depth(64, 64, 50.0), 50.0);
-    assert!(slice_depth(1, 64, 50.0) < 0.02);
+    assert!((slice_depth(64, 64, 50.0) - 50.0).abs() < 1e-3);
+    assert!(slice_depth(1, 64, 50.0) < 0.11, "{}", slice_depth(1, 64, 50.0));
+    // Past a couple of metres each slice is about the same share of its depth.
+    let share = |k: usize| (slice_depth(k + 1, 48, 64.0) - slice_depth(k, 48, 64.0)) / slice_depth(k + 1, 48, 64.0);
+    assert!((share(30) - share(46)).abs() < 0.02, "{} {}", share(30), share(46));
+    for k in 0..=48 {
+        let t = slice_of(slice_depth(k, 48, 64.0), 64.0) * 48.0;
+        assert!((t - k as f32).abs() < 1e-3, "slice end {k} found at {t}");
+    }
+}
+
+#[test]
+fn any_three_columns_side_by_side_sample_their_slice_a_third_apart() {
+    for (col, row) in [(0, 0), (1, 0), (5, 7), (11, 2)] {
+        let mut three: Vec<f32> = (0..3).map(|i| interleave(col + i, row)).collect();
+        three.sort_by(f32::total_cmp);
+        for pair in three.windows(2) {
+            assert!((pair[1] - pair[0] - 1.0 / 3.0).abs() < 1e-6, "{three:?} at {col},{row}");
+        }
+        // The rows' thirds differ, so what is left does not line up down the picture.
+        let mut block: Vec<f32> = (0..9).map(|i| interleave(col + i % 3, row + i / 3)).collect();
+        block.sort_by(f32::total_cmp);
+        block.dedup();
+        assert_eq!(block.len(), 9, "block at {col},{row}");
+    }
+}
+
+/// A uniform fog lit only by a spot with a hard cone edge, shining across
+/// the view from 16 m to the right and 10 m ahead (out of the picture), built with `grid`.
+fn hard_beam(grid: (usize, usize, usize, usize)) -> FogVolume {
+    let mut env = lit_env();
+    env.sun_color = Vec3::ZERO;
+    let (scale, offset) = (2000.0, -0.94 * 2000.0); // full inside 20 degrees, nothing past it
+    let lamp = super::lights::Lamp {
+        at: Vec3::new(16.0, 2.0, -10.0),
+        range: 40.0,
+        dir: Vec3::new(-1.0, 0.0, 0.0),
+        scale,
+        color: Vec3::splat(100.0),
+        offset,
+        inv_range2: 1.0 / 1600.0,
+        shadow: None,
+        index: 0,
+        volume: 1.0,
+    };
+    let size = (320, 180);
+    let mut lamps = super::clusters::LightGrid::default();
+    lamps.build(&[lamp], &camera(), size.0 as f32 / size.1 as f32);
+    let spots = super::spot_shadows::SpotShadows::default();
+    let lights = FogLights { sun: None, lamps: Some((&lamps, &spots)), sky: Vec3::ZERO };
+    let mut v = FogVolume::default();
+    assert!(v.build_grid(&env, (&camera(), size), grid, lights, 4));
+    v
+}
+
+#[test]
+fn a_hard_edged_beam_across_the_view_leaves_no_stripes() {
+    // Each column's ray crosses the beam's edges somewhere inside a slice.
+    // Points at the same depths in every column caught an edge or missed it
+    // by turns: stripes a column wide (the cottage's windows at dusk).
+    // Interleaved and gathered, the medium grid's columns err far less, and
+    // far less from one column to the next, against the same grid sampled
+    // 64 times a slice.
+    let (cols, rows, slices) = (32, 18, 48);
+    let (fast, exact) = (hard_beam((cols, rows, slices, 2)), hard_beam((cols, rows, slices, 64)));
+    let whole = |v: &FogVolume, col: usize, row: usize| v.texels[(row * cols + col) * (slices + 1) + slices][0];
+    let brightest = (0..cols * rows).map(|i| whole(&exact, i % cols, i / cols)).fold(0.0, f32::max);
+    assert!(brightest > 0.05, "the beam lights the fog: {brightest}");
+    // Each column's error, as a share of the brightest column's light.
+    let errs: Vec<f32> = (0..cols * rows)
+        .map(|i| (whole(&fast, i % cols, i / cols) - whole(&exact, i % cols, i / cols)) / brightest)
+        .collect();
+    let rms = (errs.iter().map(|e| e * e).sum::<f32>() / errs.len() as f32).sqrt();
+    // Stripes: the error changing from one column to the next.
+    let flips = (0..rows)
+        .flat_map(|r| (1..cols).map(move |c| r * cols + c))
+        .map(|i| (errs[i] - errs[i - 1]).abs())
+        .sum::<f32>()
+        / (rows * (cols - 1)) as f32;
+    println!("rms {:.3}%, column to column {:.3}%", rms * 100.0, flips * 100.0);
+    // Measured: rms 0.255%, column to column 0.083%. The same points without
+    // the gather: 0.435% and 0.232%; the old fixed points: 0.405% and 0.231%.
+    assert!(rms < 0.0033 && flips < 0.0012, "rms {rms}, column to column {flips}");
 }
 
 #[test]

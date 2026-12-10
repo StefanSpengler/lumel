@@ -119,6 +119,7 @@
 //! - `fog.rs`: the fog as one medium (height, noise, phase, optical depth)
 //!   and a surface seen through it; `fog_volume.rs`: FogVolume, the light
 //!   the fog scatters toward the eye per column and slice (shafts);
+//!   `fog_grid.rs`: its columns, slices and where each column's points sit;
 //!   `fog_tests.rs`
 //! - `cascades.rs`: Zones: the sun's shadow zones of one view (fixed splits,
 //!   sphere fit, texel snap, band, fade, filter width and offsets per zone);
@@ -238,6 +239,7 @@ pub mod dof;
 mod dof_tests;
 pub mod film;
 pub(crate) mod fog;
+pub(crate) mod fog_grid;
 #[cfg(test)]
 mod fog_tests;
 pub(crate) mod fog_volume;
