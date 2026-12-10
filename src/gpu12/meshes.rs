@@ -123,11 +123,13 @@ impl Meshes {
         scene: &Scene,
     ) -> Result<bool, String> {
         self.frame += 1;
+        // Every frame, changed or not: a scene whose meshes stay still must not hold the ranges
+        // (and blocks) of the scene before it for good.
+        self.pool.reclaim(frames);
+        self.befores.reclaim(frames);
         if scene.meshes_id() == self.id {
             return Ok(false);
         }
-        self.pool.reclaim(frames);
-        self.befores.reclaim(frames);
         let mut fresh: Vec<(usize, [u64; 2])> = Vec::new();
         let mut posed: Vec<usize> = Vec::new();
         let shrunk = scene.meshes().len() < self.meshes.len();

@@ -383,6 +383,35 @@ fn new_meshes_take_ranges_of_a_few_blocks_and_gone_ones_are_reused() {
     assert!(gpu.pixels().unwrap() == fresh.pixels().unwrap(), "reused ranges draw what new ones do");
 }
 
+/// A big scene, then a small one whose meshes never change: the big scene's ranges are
+/// given back within a few frames and its blocks let go of, not held for good.
+#[test]
+fn a_big_scenes_blocks_are_let_go_under_a_small_scene_that_never_changes() {
+    use lumel::mesh::Mesh;
+    let Some(mut gpu) = open12(settings(View::Lit), false) else { return };
+    let camera = World::Demo.default_camera();
+    // A big shape (about 6 MB) added a frame: each past the room the blocks have left, so the
+    // big scene spreads over blocks of growing size.
+    let (mut big, shape) = (World::Demo.build(None), Mesh::uv_sphere(1.0, 256, 512));
+    for _ in 0..5 {
+        big.add_mesh(shape.clone());
+        gpu.render(&big, &camera, TIME).unwrap();
+        gpu.finish().unwrap();
+    }
+    let grown = gpu.usage().mesh_blocks;
+    assert!(grown >= 4, "the big scene took {grown} blocks");
+    let small = World::Demo.build(None);
+    let mut held = Vec::new();
+    for _ in 0..4 {
+        gpu.render(&small, &camera, TIME).unwrap();
+        gpu.finish().unwrap();
+        held.push(gpu.usage().mesh_blocks);
+    }
+    // Left: the first block (it holds the zeros every mesh without UVs reads, made once), the
+    // small scene's, and one kept empty for the next scene. Held for good, all 4 stayed.
+    assert!(held[3] <= 3, "blocks held after the big scene's {grown}: {held:?}");
+}
+
 #[test]
 fn a_big_worlds_first_frame_does_not_size_the_ring() {
     let Some(mut gpu) = open12(settings(View::Lit), false) else { return };
