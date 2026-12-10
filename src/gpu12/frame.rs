@@ -47,7 +47,9 @@ impl D3d12Renderer {
     pub fn render_panes(&mut self, scene: &Scene, panes: &[Pane], time: f32) -> Result<FrameStats, String> {
         self.close_frame()?;
         self.begin_frame()?;
-        let outputs = crate::gpu::gbuffer::wanted(self.settings.view);
+        // Motion blur needs the frame before's placements too (`blur.rs`).
+        let outputs = crate::gpu::gbuffer::wanted(self.settings.view)
+            || (self.settings.view == View::Lit && panes.iter().any(|p| p.camera.film.blur.shutter > 0.0));
         self.meshes.keep_before = outputs;
         let another_scene = self.meshes.sync(&self.device, &mut self.frames, scene)?;
         if another_scene {
@@ -229,6 +231,8 @@ impl D3d12Renderer {
         let mut zones = (self.settings.shadows && scene.env.sun_shadows).then(|| Zones::plan(&scene.env, base, aspect));
         let spots = if first { self.lights.shadowed_spheres() } else { Vec::new() };
         let view = self.settings.view;
+        // Motion blur (`blur.rs`): this camera against the one it had the frame before, without jitter.
+        let blur_plan = (view == View::Lit).then(|| self.blur_plan(index, base, (w as usize, h as usize))).flatten();
         match view {
             View::Lit => crate::render::translucent::order(scene, camera, time, pane.hide, &mut self.see_order),
             _ => self.see_order.clear(),
@@ -277,7 +281,7 @@ impl D3d12Renderer {
             spots: &spots,
             see: &self.see_order,
             lit: view == View::Lit,
-            outputs: crate::gpu::gbuffer::wanted(view),
+            outputs: crate::gpu::gbuffer::wanted(view) || blur_plan.is_some(),
         };
         let plan = self.instances.plan(scene, &self.meshes, &self.images.slots, time, &views);
         // Every object's row on the card first: the numbers below point at them.
@@ -436,6 +440,10 @@ impl D3d12Renderer {
             self.pso(Pso::Sky)?;
             self.frames.list.draw(3, 1, 0, 0);
             self.draw_see_through(&pane_instances, sun_drawn)?;
+            // What moved in the world, for motion blur (`blur.rs`).
+            if let Some(plan) = blur_plan.as_ref().filter(|p| Self::blur_wants_objects(p)) {
+                self.blur_objects(&pane_instances, plan, [x, y, w, h])?;
+            }
         }
         // 3b. Occlusion's probe while it is off: what shows, and is it worth it (`occlusion.rs`).
         self.occlusion_after(against())?;
@@ -449,6 +457,10 @@ impl D3d12Renderer {
         // 3c. Depth of field (`dof.rs`).
         if let Some(plan) = crate::render::dof::Plan::of(camera, (w as usize, h as usize)).filter(|_| lit) {
             self.dof(&plan, [x, y, w, h])?;
+        }
+        // 3d. Motion blur (`blur.rs`).
+        if let Some(plan) = &blur_plan {
+            self.blur(plan, [x, y, w, h])?;
         }
         // 4. Tone map (auto exposure's meter and the bloom's levels first).
         if lit {

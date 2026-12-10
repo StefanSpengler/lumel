@@ -9,7 +9,7 @@
 
 /// Every entry point in `shaders.hlsl` and its shader model. Keep in step
 /// with the `shader!` uses in `src/gpu/pipeline.rs`.
-const ENTRIES: [(&str, &str); 62] = [
+const ENTRIES: [(&str, &str); 63] = [
     ("vs_scene", "vs_5_0"),
     ("vs_textured", "vs_5_0"),
     ("ps_textured", "ps_5_0"),
@@ -72,13 +72,20 @@ const ENTRIES: [(&str, &str); 62] = [
     ("cs_bounce_atlas", "cs_5_0"),
     ("vs_casters", "vs_5_0"),
     ("ps_casters", "ps_5_0"),
+    ("ps_blur_object", "ps_5_0"),
 ];
 
 const SOURCE: &str = "src/gpu/shaders.hlsl";
 
 /// Entry points in shader files of their own (a pass with its own file):
 /// file, entry, shader model; compiled the same way into `OUT_DIR/<entry>.cso`.
-const OWN_FILES: [(&str, &str, &str); 7] = [
+const OWN_FILES: [(&str, &str, &str); 13] = [
+    ("src/gpu12/blur.hlsl", "ps_blur_velocity", "ps_5_0"),
+    ("src/gpu12/blur.hlsl", "ps_blur_tile_x", "ps_5_0"),
+    ("src/gpu12/blur.hlsl", "ps_blur_tile_y", "ps_5_0"),
+    ("src/gpu12/blur.hlsl", "ps_blur_near", "ps_5_0"),
+    ("src/gpu12/blur.hlsl", "ps_blur_gather", "ps_5_0"),
+    ("src/gpu12/blur.hlsl", "ps_blur_copy", "ps_5_0"),
     ("src/gpu/taa.hlsl", "ps_taa_resolve", "ps_5_0"),
     ("src/gpu/taa.hlsl", "ps_taa_sharpen", "ps_5_0"),
     ("src/gpu/dof.hlsl", "ps_dof_focus", "ps_5_0"),

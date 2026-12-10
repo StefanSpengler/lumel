@@ -2935,6 +2935,20 @@ Outputs ps_textured_gbuffer(TexturedMotionOut i) {
     return outputs_of(light, s, i.t.s.clip, i.before);
 }
 
+// Motion blur's objects' motion (render/blur.rs, gpu12/blur.rs): where the surface
+// was minus where it is, both seen by the camera the frame before, so a surface
+// that didn't move writes nothing but rounding. Drawn after the light, over its depth.
+float2 ps_blur_object(SceneMotionOut i) : SV_Target {
+    float4 then = i.before;
+    float4 now = mul(prev_view_proj, float4(i.s.world, 1.0));
+    if (then.w <= 0.0 || now.w <= 0.0) {
+        return float2(0.0, 0.0);
+    }
+    float2 a = float2((then.x / then.w + 1.0) * 0.5 * width, (1.0 - then.y / then.w) * 0.5 * height);
+    float2 b = float2((now.x / now.w + 1.0) * 0.5 * width, (1.0 - now.y / now.w) * 0.5 * height);
+    return a - b;
+}
+
 // The normals (view_mode 2), roughness (6) and motion (7) views: the stored
 // numbers as colors (gbuffer.rs's color), black where nothing was drawn.
 float4 ps_show_gbuffer(float4 pos : SV_Position) : SV_Target {

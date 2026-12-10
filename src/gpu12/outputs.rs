@@ -25,10 +25,31 @@ use crate::sys::d3d12::*;
 const NORMAL_FORMAT: u32 = d11::FORMAT_R10G10B10A2_UNORM;
 const MOTION_FORMAT: u32 = d11::FORMAT_R16G16_FLOAT;
 const NORMAL_SLOT: usize = 61;
-const MOTION_B: u32 = 7;
+pub(super) const MOTION_B: u32 = 7;
 /// Vertex slots of the placements the frame before (three float4 rows) and of the vertices then.
-const BEFORE_SLOT: u32 = 3;
-const BEFORE_STRIDE: u32 = 48;
+pub(super) const BEFORE_SLOT: u32 = 3;
+pub(super) const BEFORE_STRIDE: u32 = 48;
+
+/// The scene's inputs and, per instance, its placement the frame before and each vertex's place then
+/// (what `vs_scene_motion` reads).
+pub(super) fn before_input() -> [InputElementDesc; 8] {
+    let instance = |name: &'static [u8], index, slot, offset| InputElementDesc {
+        input_slot_class: d11::INPUT_PER_INSTANCE,
+        instance_data_step_rate: 1,
+        ..element(name, index, d11::FORMAT_R32G32B32A32_FLOAT, slot, offset)
+    };
+    let f3 = d11::FORMAT_R32G32B32_FLOAT;
+    [
+        element(b"POSITION\0", 0, f3, 0, 0),
+        element(b"NORMAL\0", 0, f3, 0, 12),
+        element(b"TEXCOORD\0", 0, d11::FORMAT_R32G32_FLOAT, UV_SLOT, 0),
+        object_element(),
+        instance(b"BEFORE\0", 0, BEFORE_SLOT, 0),
+        instance(b"BEFORE\0", 1, BEFORE_SLOT, 16),
+        instance(b"BEFORE\0", 2, BEFORE_SLOT, 32),
+        element(b"BEFOREPOS\0", 0, f3, BEFORE_SLOT + 1, 0),
+    ]
+}
 
 #[derive(Default)]
 pub struct Outputs {
@@ -42,22 +63,7 @@ pub struct Outputs {
 impl D3d12Renderer {
     fn outputs_pso(&mut self, k: usize) -> Result<(), String> {
         if self.outputs.made[k].is_none() {
-            let instance = |name: &'static [u8], index, slot, offset| InputElementDesc {
-                input_slot_class: d11::INPUT_PER_INSTANCE,
-                instance_data_step_rate: 1,
-                ..element(name, index, d11::FORMAT_R32G32B32A32_FLOAT, slot, offset)
-            };
-            let f3 = d11::FORMAT_R32G32B32_FLOAT;
-            let scene = [
-                element(b"POSITION\0", 0, f3, 0, 0),
-                element(b"NORMAL\0", 0, f3, 0, 12),
-                element(b"TEXCOORD\0", 0, d11::FORMAT_R32G32_FLOAT, UV_SLOT, 0),
-                object_element(),
-                instance(b"BEFORE\0", 0, BEFORE_SLOT, 0),
-                instance(b"BEFORE\0", 1, BEFORE_SLOT, 16),
-                instance(b"BEFORE\0", 2, BEFORE_SLOT, 32),
-                element(b"BEFOREPOS\0", 0, f3, BEFORE_SLOT + 1, 0),
-            ];
+            let scene = before_input();
             let three = [LIGHT_FORMAT, NORMAL_FORMAT, MOTION_FORMAT];
             let d = |vs, ps| Desc {
                 vs,

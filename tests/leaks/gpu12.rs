@@ -189,6 +189,10 @@ pub fn checks() -> Vec<Check> {
     let (mut ui_round, mut ui_gpu) = (ui_rounds(), renderer(320, 180).expect("checked above"));
     let (mut occl_round, mut occl_gpu) = (occlusion_rounds(), renderer(320, 180).expect("checked above"));
     let (mut misty, mut fog_gpu) = (Running::new(game("scenes/fog.scene")), traced(320, 180));
+    let mut blurring = renderer(320, 180).expect("checked above");
+    let (mut blur_a, blur_b) = (World::Demo.build(None), spinning());
+    blur_a.objects.iter_mut().for_each(|o| o.spin = o.spin * 20.0);
+    let mut blur_step = 0usize;
     let bouncing = Running::new(game("scenes/showcase.scene"));
     let (mut lit, bounce_camera) = (bouncing.game.scene().clone(), bouncing.game.view(&bouncing.player));
     let mut bounce = renderer(320, 180).expect("checked above");
@@ -264,6 +268,20 @@ pub fn checks() -> Vec<Check> {
                 temporal.render(&temporal_world, &camera, 1.0).unwrap();
             }
             temporal.finish().unwrap();
+        }),
+        Check::new("gpu12 motion blur on, off, resized, scene switched", move || {
+            // Its targets are made again at each size and kept while it is off; the objects' motion and
+            // the frame before's placements follow the scenes (a turning camera and spinners move every frame).
+            blur_step += 1;
+            let size = [(320, 180), (400, 240)][blur_step % 2];
+            blurring.resize(size.0, size.1).unwrap();
+            for (k, shutter) in [180.0, 180.0, 0.0, 360.0, 360.0].into_iter().enumerate() {
+                let mut camera = World::Demo.orbit_camera((blur_step * 5 + k) as f32 * 0.1);
+                camera.film.blur.shutter = shutter;
+                let scene = if k < 3 { &blur_a } else { &blur_b };
+                blurring.render(scene, &camera, (blur_step * 5 + k) as f32 / 60.0).unwrap();
+            }
+            blurring.finish().unwrap();
         }),
         Check::new("gpu12 UI and text: atlases made and dropped, resizes", move || ui_round(&mut ui_gpu)).rounds(2, 6),
         Check::new("gpu12 occlusion culling: the pyramid made again on resizes", move || occl_round(&mut occl_gpu)),

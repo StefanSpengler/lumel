@@ -27,6 +27,8 @@ pub const SKY_ROOT: u32 = 10;
 pub const LIGHT_FORMAT: u32 = d11::FORMAT_R16G16B16A16_FLOAT;
 /// Depth of field's focus distance, metres, as the CPU keeps it (`dof.rs`).
 pub const FOCUS_FORMAT: u32 = d11::FORMAT_R32_FLOAT;
+/// Motion blur's two-number pictures: the objects' motion and the tiles' vectors (`blur.rs`).
+pub const PAIR_FORMAT: u32 = d11::FORMAT_R16G16_FLOAT;
 pub const COLOR_FORMAT: u32 = d11::FORMAT_R8G8B8A8_UNORM;
 pub const MASK_FORMAT: u32 = d11::FORMAT_R8_UNORM;
 pub const DEPTH_FORMAT: u32 = d11::FORMAT_D32_FLOAT;
@@ -115,9 +117,16 @@ pub enum Pso {
     DofTiles,
     DofGather,
     DofCombine,
+    /// Motion blur (`blur.rs`): the velocity, the tiles across, down and around, the gather, the copy back.
+    BlurVelocity,
+    BlurTilesX,
+    BlurTilesY,
+    BlurNear,
+    BlurGather,
+    BlurCopy,
 }
 
-pub const PSO_COUNT: usize = 40;
+pub const PSO_COUNT: usize = 46;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Depth {
@@ -128,6 +137,8 @@ pub(super) enum Depth {
     Test,
     /// Only where nothing was drawn (the sky at the far plane).
     Empty,
+    /// Where a surface is at the depth already there or nearer, nothing written (motion blur's objects).
+    Visible,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -241,6 +252,13 @@ fn fixed(p: Pso) -> Fixed {
         // Two targets of the light's format (`make`).
         Pso::DofGather => f("vs_full", Some("ps_dof_gather"), Layout::None, NONE, Depth::Off, Blend::None, light),
         Pso::DofCombine => f("vs_full", Some("ps_dof_combine"), Layout::None, NONE, Depth::Off, Blend::Keep, light),
+        Pso::BlurVelocity => f("vs_full", Some("ps_blur_velocity"), Layout::None, NONE, Depth::Off, Blend::None, light),
+        Pso::BlurTilesX | Pso::BlurTilesY | Pso::BlurNear => {
+            let ps = ["ps_blur_tile_x", "ps_blur_tile_y", "ps_blur_near"][p as usize - Pso::BlurTilesX as usize];
+            f("vs_full", Some(ps), Layout::None, NONE, Depth::Off, Blend::None, Some(PAIR_FORMAT))
+        }
+        Pso::BlurGather => f("vs_full", Some("ps_blur_gather"), Layout::None, NONE, Depth::Off, Blend::None, light),
+        Pso::BlurCopy => f("vs_full", Some("ps_blur_copy"), Layout::None, NONE, Depth::Off, Blend::None, light),
     }
 }
 
@@ -313,7 +331,7 @@ pub(super) fn build(device: &Device, root: &RootSignature, f: &Desc) -> Result<P
         Depth::Write => (1, 1, d11::COMPARISON_LESS),
         Depth::Equal => (1, 0, d11::COMPARISON_EQUAL),
         Depth::Test => (1, 0, d11::COMPARISON_LESS),
-        Depth::Empty => (1, 0, d11::COMPARISON_LESS_EQUAL),
+        Depth::Empty | Depth::Visible => (1, 0, d11::COMPARISON_LESS_EQUAL),
     };
     let mut blend = [TargetBlend { write_mask: d11::COLOR_WRITE_ALL, ..Default::default() }; 8];
     let one = (d11::BLEND_ONE, d11::BLEND_ZERO);

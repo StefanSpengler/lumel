@@ -142,12 +142,15 @@ pub struct Motion {
     /// then do posed meshes move (their vertices before the pose, `meshes.rs`).
     tracked: bool,
     continued: bool,
+    /// Something was placed differently than the frame before, or a mesh is posed (motion blur's quick check).
+    moved: bool,
 }
 
 impl Motion {
     /// Starts a frame of `scene` at `time`: each object's placement now and
     /// the frame before. Without outputs, forgets the frame before.
     pub fn begin(&mut self, scene: &Scene, time: f32, on: bool) {
+        self.moved = false;
         if !on {
             self.last.clear();
             self.last_cameras.clear();
@@ -167,6 +170,8 @@ impl Motion {
             Some(last) if same && last.1 == now.1 => last.0,
             _ => now.0,
         }));
+        self.moved = self.now.iter().zip(&self.before).any(|(now, then)| now.0 != *then)
+            || scene.revisions().iter().any(|r| r[1] != r[0]);
         self.cameras.clear();
         // Room for every object, however many are in view, so later frames allocate nothing.
         self.bytes.clear();
@@ -194,6 +199,11 @@ impl Motion {
             self.bytes.extend(rows.iter().flatten().flat_map(|f| f.to_le_bytes()));
         }
         &self.bytes
+    }
+
+    /// Whether anything moved since the frame before (see the field).
+    pub(crate) fn moved(&self) -> bool {
+        self.moved
     }
 
     /// The last frame was drawn with outputs and this one follows it (posed meshes move).

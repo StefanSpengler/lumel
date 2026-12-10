@@ -14,7 +14,7 @@ macro_rules! shader {
 }
 
 /// Every shader's bytecode, by entry point name (the list in `build.rs`).
-pub const SHADERS: [(&str, &[u8]); 62] = [
+pub const SHADERS: [(&str, &[u8]); 63] = [
     ("ps_textured_cut", shader!("ps_textured_cut")),
     ("ps_cut", shader!("ps_cut")),
     ("ps_debug_cut", shader!("ps_debug_cut")),
@@ -77,10 +77,17 @@ pub const SHADERS: [(&str, &[u8]); 62] = [
     ("cs_bounce_atlas", shader!("cs_bounce_atlas")),
     ("vs_casters", shader!("vs_casters")),
     ("ps_casters", shader!("ps_casters")),
+    ("ps_blur_object", shader!("ps_blur_object")),
 ];
 
 /// The shaders of passes with a file of their own (`OWN_FILES` in `build.rs`).
-pub const OWN_SHADERS: [(&str, &[u8]); 7] = [
+pub const OWN_SHADERS: [(&str, &[u8]); 13] = [
+    ("ps_blur_velocity", shader!("ps_blur_velocity")),
+    ("ps_blur_tile_x", shader!("ps_blur_tile_x")),
+    ("ps_blur_tile_y", shader!("ps_blur_tile_y")),
+    ("ps_blur_near", shader!("ps_blur_near")),
+    ("ps_blur_gather", shader!("ps_blur_gather")),
+    ("ps_blur_copy", shader!("ps_blur_copy")),
     ("ps_taa_resolve", shader!("ps_taa_resolve")),
     ("ps_taa_sharpen", shader!("ps_taa_sharpen")),
     ("ps_dof_focus", shader!("ps_dof_focus")),

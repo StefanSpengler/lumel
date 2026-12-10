@@ -42,6 +42,7 @@
 //! - `bloom.rs`: the glow's chain of levels, down and up
 //! - `taa.rs`: temporal anti-aliasing: each pane's history targets, resolve and sharpen
 //! - `dof.rs`: depth of field: the half-resolution targets, setup, tiles, gather, combine
+//! - `blur.rs`, `blur.hlsl`: motion blur: the objects' motion, the velocity, tiles and gather
 //! - `bounce.rs`: bounce light's probes for the lit shading (t80..t83): planned, traced here or on the processor, made into tiles
 //! - `bounce_rays.rs`, `bounce_rays.hlsl`: the probes' rays traced on the card (DXR 1.1 ray queries)
 //! - `bounce_inputs.rs`: what those rays read and write (normals, looks, outputs)
@@ -71,6 +72,7 @@ pub mod accel;
 mod accel_card;
 mod ao;
 mod bloom;
+pub(crate) mod blur;
 mod bounce;
 mod bounce_inputs;
 mod bounce_rays;
@@ -109,7 +111,10 @@ mod ui_shapes;
 pub mod usage;
 mod views;
 
-pub use card::{bounce_warning, depth_of_field_warning, fog_warning, headless as headless_card, Card, WindowCard};
+pub use card::{
+    bounce_warning, depth_of_field_warning, fog_warning, headless as headless_card, motion_blur_warning, Card,
+    WindowCard,
+};
 
 use crate::gpu::instances::Instances;
 use crate::render::{FrameStats, Pane, PassTimes, RenderSettings};
@@ -196,6 +201,8 @@ pub struct D3d12Renderer {
     taa: Vec<taa::PaneTaa>,
     /// Depth of field's half-resolution targets, made the first time a camera has it (`dof.rs`).
     dof: Option<dof::DofTargets>,
+    /// Motion blur's targets, pipeline and each pane's camera the frame before (`blur.rs`).
+    blur: blur::State,
     see_order: Vec<crate::render::translucent::Translucent>,
     sprites: crate::render::particles::Prepared,
     timer: timer::Timer,
@@ -273,6 +280,7 @@ impl D3d12Renderer {
             particles: None,
             taa: Vec::new(),
             dof: None,
+            blur: Default::default(),
             see_order: Vec::new(),
             sprites: Default::default(),
             timer: timer::Timer::new(&device, &frames)?,
