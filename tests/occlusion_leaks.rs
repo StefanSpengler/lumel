@@ -41,13 +41,20 @@ extern "system" {
 /// This process's open handles: (semaphores and timers, every other kind).
 /// The engine opens neither of the first two kinds; the card's driver does.
 fn handles() -> (i64, i64) {
+    let kinds = kinds();
+    let driver = kinds.iter().filter(|(k, _)| matches!(k.as_str(), "Semaphore" | "Timer")).map(|(_, n)| n).sum();
+    (driver, kinds.values().sum::<i64>() - driver)
+}
+
+/// This process's open handles by kind.
+fn kinds() -> std::collections::BTreeMap<String, i64> {
     // ProcessHandleInformation (51) of this process (-1): a count, a reserved
     // word, then 40 bytes a handle, the handle's value first.
     let mut list = vec![0u64; 1 << 16];
     let mut written = 0;
     let status = unsafe { NtQueryInformationProcess(-1, 51, list.as_mut_ptr().cast(), 1 << 19, &mut written) };
     assert!(status >= 0, "listing this process's handles: status {status:#x}");
-    let (mut driver, mut rest) = (0, 0);
+    let mut kinds = std::collections::BTreeMap::new();
     for entry in list[2..].chunks(5).take(list[0] as usize) {
         // ObjectTypeInformation (2): the kind's name, a UTF-16 string, first.
         let mut kind = [0u64; 128];
@@ -56,12 +63,9 @@ fn handles() -> (i64, i64) {
             let len = (kind[0] & 0xffff) as usize / 2;
             String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(kind[1] as *const u16, len) })
         });
-        match name.as_deref() {
-            Some("Semaphore" | "Timer") => driver += 1,
-            _ => rest += 1,
-        }
+        *kinds.entry(name.unwrap_or_else(|| "?".into())).or_insert(0) += 1;
     }
-    (driver, rest)
+    kinds
 }
 
 /// 50 rounds of resizing, turning occlusion off and on, and switching
@@ -112,14 +116,30 @@ fn resizing_toggling_and_switching_worlds_leaves_nothing_behind() {
     };
     (0..5).for_each(&mut round);
     let start = held();
+    let kinds_start = kinds();
     (5..50).for_each(&mut round);
     let end = held();
+    let kinds_end = kinds();
+    let changed: Vec<String> = kinds_start
+        .keys()
+        .chain(kinds_end.keys())
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .filter_map(|k| {
+            let (a, b) = (kinds_start.get(k).copied().unwrap_or(0), kinds_end.get(k).copied().unwrap_or(0));
+            (a != b).then(|| format!("{k} {a}->{b}"))
+        })
+        .collect();
+    println!("handle kinds that changed: {changed:?}");
     println!(
         "after 5 rounds {start:?}, after 50 {end:?} (COM references, (semaphores and timers, other handles), \
          heap bytes, private MB, video MB)"
     );
     assert_eq!(end.0, start.0, "COM references held");
-    assert!(end.1 .1 <= start.1 .1 + 4, "handles other than semaphores and timers: {start:?} then {end:?}");
+    assert!(
+        end.1 .1 <= start.1 .1 + 4,
+        "handles other than semaphores and timers: {start:?} then {end:?}, {changed:?}"
+    );
     assert!(end.2 - start.2 < 64 * 1024, "the heap grew by {} bytes over 45 rounds", end.2 - start.2);
     drop(gpu);
     assert_eq!(com::live(), 0, "dropping the renderer releases every reference it held");
