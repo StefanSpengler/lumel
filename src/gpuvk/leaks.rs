@@ -10,9 +10,13 @@
 //!   and pieces and the renderer's resources stay exactly the same, and no
 //!   device or instance outlives its drop;
 //! - this binary's heap (a counting allocator) gains no block and at most
-//!   256 bytes, kernel handles at most 8;
-//! - private bytes gain at most 8 MB where one device lives through the
-//!   cycle. Where every round makes a device, NVIDIA's driver pools what a
+//!   256 bytes;
+//! - kernel handles gain at most 8, and private bytes (the heaps settled
+//!   first, `sys::memory::settle`) at most 8 MB where one device lives
+//!   through the cycle; a gain past that fails only if as many rounds again
+//!   gain past it too ([`Grown`]): a leak gains in every window, a driver's
+//!   pool growing once (32 MB host-memory steps were seen on NVIDIA with
+//!   ray queries) comes once. Where every round makes a device, NVIDIA's driver pools what a
 //!   dropped device held (it climbs about 8 MB a device for the first 20,
 //!   then swings by up to 200 MB and levels off: +1.2 MB from round 100 to
 //!   200), so there they are shown, not judged, as `tests/leaks.rs` does for
@@ -100,6 +104,7 @@ struct Held {
 }
 
 fn held(r: Option<&VulkanRenderer>) -> Held {
+    crate::sys::memory::settle();
     let m = crate::sys::memory::now().expect("Windows reports the process's memory");
     let card = r.map(VulkanRenderer::usage);
     let heap = (BYTES.load(Relaxed), BLOCKS.load(Relaxed));
@@ -112,12 +117,39 @@ fn traced() -> VulkanRenderer {
     r
 }
 
-/// Runs `cycle` 3 + `rounds` times; what was held after the middle round and after the last.
+/// What was held after the middle round, after the last, and, when private
+/// bytes or handles gained past their slack in between, after as many
+/// rounds again: a gain that comes again is a trend (a leak), one that
+/// doesn't is a step (a driver's pool growing once). `tests/leaks.rs`,
+/// `Seen`, has the rule and the planted leaks and step that prove it.
+struct Grown {
+    middle: Held,
+    last: Held,
+    again: Option<Held>,
+}
+
+impl Grown {
+    /// Whether `gain` passed `slack` from the middle to the last and again after.
+    fn twice(&self, gain: fn(&Held, &Held) -> isize, slack: isize) -> bool {
+        gain(&self.last, &self.middle) > slack && self.again.map_or(true, |a| gain(&a, &self.last) > slack)
+    }
+}
+
+fn private_gain(a: &Held, b: &Held) -> isize {
+    a.private - b.private
+}
+
+fn handle_gain(a: &Held, b: &Held) -> isize {
+    a.handles - b.handles
+}
+
+/// Runs `cycle` 3 + `rounds` times (and the second half again if needed, see [`Grown`]).
 fn growth(
     rounds: usize,
+    judge_private: bool,
     r: &mut Option<VulkanRenderer>,
     mut cycle: impl FnMut(&mut Option<VulkanRenderer>),
-) -> (Held, Held) {
+) -> Grown {
     for _ in 0..3 + rounds / 2 {
         cycle(r);
     }
@@ -125,7 +157,16 @@ fn growth(
     for _ in rounds / 2..rounds {
         cycle(r);
     }
-    (middle, held(r.as_ref()))
+    let last = held(r.as_ref());
+    let over =
+        (judge_private && private_gain(&last, &middle) > COMMIT_SLACK) || handle_gain(&last, &middle) > HANDLE_SLACK;
+    let again = over.then(|| {
+        for _ in rounds / 2..rounds {
+            cycle(r);
+        }
+        held(r.as_ref())
+    });
+    Grown { middle, last, again }
 }
 
 /// One cycle, in this process: panics on a leak.
@@ -133,8 +174,8 @@ fn run(name: &str, rounds: usize, judge_private: bool) {
     let world = World::Stress { objects: 600 };
     let (demo, stress) = (World::Demo.build(None), world.build(None));
     let camera = world.default_camera();
-    let (middle, last) = match name {
-        "device" => growth(rounds, &mut None, |_| {
+    let grown = match name {
+        "device" => growth(rounds, judge_private, &mut None, |_| {
             drop(Gpu::new(GpuOptions::default()).unwrap());
             assert_eq!((live_devices(), live_instances()), (0, 0), "a device or instance outlived its drop");
         }),
@@ -143,9 +184,10 @@ fn run(name: &str, rounds: usize, judge_private: bool) {
             let mut r = Some(traced());
             let gpu = &mut r.as_mut().unwrap().gpu;
             let mut chain = Some(super::swapchain::Swapchain::new(gpu, (window.instance, window.hwnd)).unwrap());
-            let mut big = false;
-            let out = growth(rounds, &mut r, |r| {
+            let (mut big, mut cycles) = (false, 0);
+            let out = growth(rounds, judge_private, &mut r, |r| {
                 let (r, c) = (r.as_mut().unwrap(), chain.as_mut().unwrap());
+                cycles += 1;
                 big = !big;
                 window.resize(if big { 400 } else { 320 }, if big { 240 } else { 180 });
                 c.recreate(&mut r.gpu).unwrap();
@@ -154,12 +196,12 @@ fn run(name: &str, rounds: usize, judge_private: bool) {
                 r.finish().unwrap();
             });
             let r = r.as_mut().unwrap();
-            assert_eq!(chain.as_ref().unwrap().made as usize, 3 + rounds + 1);
+            assert_eq!(chain.as_ref().unwrap().made as usize, cycles + 1);
             chain.take().unwrap().release(&mut r.gpu);
             out
         }
         // Every round switches worlds: every mesh's structure is built anew, the old ones retired.
-        "structures" => growth(rounds, &mut Some(traced()), |r| {
+        "structures" => growth(rounds, judge_private, &mut Some(traced()), |r| {
             let r = r.as_mut().unwrap();
             if !r.can_trace() {
                 return;
@@ -176,7 +218,7 @@ fn run(name: &str, rounds: usize, judge_private: bool) {
             let camera = World::Demo.default_camera();
             let mut big = false;
             let made = VulkanRenderer::headless(320, 180, settings(View::Lit)).expect("checked by the parent");
-            growth(rounds, &mut Some(made), |r| {
+            growth(rounds, judge_private, &mut Some(made), |r| {
                 let r = r.as_mut().unwrap();
                 for scene in [&shadowed, &plain, &shadowed] {
                     r.render(scene, &camera, TIME).unwrap();
@@ -198,7 +240,7 @@ fn run(name: &str, rounds: usize, judge_private: bool) {
             cut.env.sun_shadow_rays = true;
             whole.env.sun_shadow_rays = true;
             let mut big = false;
-            growth(rounds, &mut Some(traced()), |r| {
+            growth(rounds, judge_private, &mut Some(traced()), |r| {
                 let r = r.as_mut().unwrap();
                 for scene in [&cut, &whole, &cut] {
                     r.render(scene, &camera, TIME).unwrap();
@@ -220,7 +262,7 @@ fn run(name: &str, rounds: usize, judge_private: bool) {
             let plain = World::Demo.default_camera();
             let made = VulkanRenderer::headless(320, 180, settings(View::Lit)).expect("checked by the parent");
             let mut big = false;
-            growth(rounds, &mut Some(made), |r| {
+            growth(rounds, judge_private, &mut Some(made), |r| {
                 let r = r.as_mut().unwrap();
                 for camera in [&taa, &taa, &lens, &plain, &taa] {
                     r.render(&demo, camera, TIME).unwrap();
@@ -232,7 +274,7 @@ fn run(name: &str, rounds: usize, judge_private: bool) {
                 r.finish().unwrap();
             })
         }
-        "renderer" => growth(rounds, &mut None, |_| {
+        "renderer" => growth(rounds, judge_private, &mut None, |_| {
             let mut r = traced();
             r.render(&stress, &camera, TIME).unwrap();
             r.resize(400, 240).unwrap();
@@ -242,23 +284,29 @@ fn run(name: &str, rounds: usize, judge_private: bool) {
             assert_eq!((live_devices(), live_instances()), (0, 0), "a renderer's device outlived it");
         }),
         // A leak on purpose, so a check that can't see one can't pass.
-        "planted" => growth(rounds, &mut None, |_| {
+        "planted" => growth(rounds, judge_private, &mut None, |_| {
             Box::leak(Box::new([0u8; 48]));
         }),
         _ => panic!("no cycle {name}"),
     };
+    let (middle, last) = (grown.middle, grown.last);
     let (bytes, blocks) = (last.heap.0 - middle.heap.0, last.heap.1 - middle.heap.1);
-    let (private, handles) = (last.private - middle.private, last.handles - middle.handles);
+    let (private, handles) = (private_gain(&last, &middle), handle_gain(&last, &middle));
     let judged = if judge_private { "" } else { " (the driver's, not judged)" };
+    let again = grown.again.map_or(String::new(), |a| {
+        let (p, h) = (private_gain(&a, &last), handle_gain(&a, &last));
+        format!("; then over as many rounds again: private bytes {p:+}, handles {h:+}")
+    });
     println!(
         "vulkan leak cycle {name}: {rounds} rounds; middle to last: heap {bytes:+} bytes in {blocks:+} blocks, \
-         private bytes {private:+}{judged}, handles {handles:+}, card {}",
+         private bytes {private:+}{judged}, handles {handles:+}, card {}{again}",
         if last.card == middle.card { "the same" } else { "changed" }
     );
     assert_eq!(last.card, middle.card, "{name}: what the card holds changed");
     assert!(blocks <= 0 && bytes <= HEAP_SLACK, "{name}: the heap grew by {bytes} bytes in {blocks} blocks");
-    assert!(handles <= HANDLE_SLACK, "{name}: handles grew by {handles}");
-    assert!(!judge_private || private <= COMMIT_SLACK, "{name}: private bytes grew by {private}");
+    assert!(!grown.twice(handle_gain, HANDLE_SLACK), "{name}: handles grew by {handles}{again}");
+    let leaked = judge_private && grown.twice(private_gain, COMMIT_SLACK);
+    assert!(!leaked, "{name}: private bytes grew by {private}{again}");
 }
 
 #[test]

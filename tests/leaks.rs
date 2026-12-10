@@ -2,7 +2,8 @@
 //! counted (this binary's own allocator, so normal builds pay nothing), and
 //! each cycle below runs a few times to warm its caches, then many more
 //! times; the heap after the last run must be no bigger than after warm-up.
-//! A cache may fill once; anything that grows with each run is a leak. The
+//! A cache may fill once; anything that grows with each run is a leak
+//! (Windows' own counts, private bytes and handles: [`Seen`]). The
 //! graphics card's part (`leaks/gpu.rs`) also counts the COM references the
 //! engine holds (`sys::com::live`), which must come back to where they were.
 //! `cargo test --release --test leaks` (a name after it runs only the
@@ -16,6 +17,10 @@
 //! the world in the closure, so growth inside a long run shows). Add a
 //! [`Check`] for it to the list in `main`. Where something grows on purpose
 //! up to a bound, use `bounded` with that bound and say why in a comment.
+//! End the round with its background work done (a save flushed, a thread
+//! joined): work still on its way holds memory at the moment of measuring,
+//! sometimes and not others, and a busy PC makes it more likely.
+//! `LEAKS_SERIES=1` prints each round's gain, to tell a step from a trend.
 
 #[path = "leaks/cycles.rs"]
 mod cycles;
@@ -160,12 +165,14 @@ const ROUNDS: usize = 50;
 /// in a block of its own (blocks may not grow at all), only a buffer that
 /// grew in place. A planted leak of one 48-byte block a round fails (`main`).
 const SLACK: isize = 256;
-/// Commit that may come and go between the middle and the last round: the
-/// Windows heap keeps freed pages a while. A planted 1 MB a round fails.
+/// Commit that may come and go between the middle and the last round, the
+/// heaps settled first; more fails only if it comes again ([`Seen`]). A
+/// planted 1 MB a round fails, a 16 MB step once does not.
 const COMMIT_SLACK: isize = 8 << 20;
 /// Handles that may come and go: Windows' own worker threads start and end
 /// (seen: up to 8). A planted handle a round fails; checks judged on handles
-/// run at least 20 rounds, so one leaked a round shows as 10 or more.
+/// run at least 20 rounds, so one leaked a round shows as 10 or more, in
+/// both windows ([`Seen`]).
 const HANDLE_SLACK: isize = 8;
 
 /// What the process holds at one moment: heap bytes and blocks (this
@@ -181,6 +188,9 @@ pub struct Held {
 impl Held {
     pub fn now() -> Held {
         let (bytes, blocks) = live();
+        // Freed pages the heaps keep are not held by anything (`Seen`, "Steps and trends").
+        #[cfg(windows)]
+        lumel::sys::memory::settle();
         #[cfg(windows)]
         if let Some(m) = lumel::sys::memory::now() {
             return Held { bytes, blocks, private: m.private_bytes as isize, handles: m.handles as isize };
@@ -246,8 +256,8 @@ impl Check {
         Check { allow: bytes, ..self }
     }
 
-    /// What the process gained from the middle round to the last.
-    fn growth(&mut self) -> Held {
+    /// Warm-up and the first half, then what the process gained (see [`Seen`]).
+    fn growth(&mut self) -> Seen {
         // `LEAKS_ROUNDS=200`: more rounds, to see whether a growth levels off.
         if let Some(n) = std::env::var("LEAKS_ROUNDS").ok().and_then(|n| n.parse().ok()) {
             self.rounds = n;
@@ -260,22 +270,74 @@ impl Check {
             trace::start();
         }
         let middle = Held::now();
-        for _ in self.rounds / 2..self.rounds {
-            (self.cycle)();
-        }
-        let last = Held::now();
+        let half = self.rounds - self.rounds / 2;
+        let first = self.window(middle, half);
         if tracing {
             trace::report();
         }
-        last.minus(middle)
+        // Windows' counts past their slack: as many rounds again, to tell a step from a trend.
+        let over = !self.driver && (self.private_over(first) || self.handles_over(first));
+        let again = over.then(|| self.window(Held::now(), half));
+        Seen { first, again }
     }
 
-    /// Whether `g` (from [`Check::growth`]) is more than the check allows.
-    fn leaked(&self, g: Held) -> bool {
-        // A bounded cache may also hold more blocks; anything else may not.
-        let heap = g.bytes > self.allow + SLACK || (self.allow == 0 && g.blocks > 0);
-        heap || !self.driver && (g.handles > HANDLE_SLACK || g.private > self.allow + COMMIT_SLACK)
+    /// Runs `rounds` rounds; what the process gained over them from `from`.
+    /// `LEAKS_SERIES=1` prints the gain after each round.
+    fn window(&mut self, from: Held, rounds: usize) -> Held {
+        let series = std::env::var_os("LEAKS_SERIES").is_some();
+        for round in 1..=rounds {
+            (self.cycle)();
+            if series {
+                let g = Held::now().minus(from);
+                let (b, n, p, h) = (g.bytes, g.blocks, g.private / 1024, g.handles);
+                println!("  round {round:>3} of {rounds}: {b:>+8} B {n:>+5} blocks {p:>+7} KB commit {h:>+3} handles");
+            }
+        }
+        Held::now().minus(from)
     }
+
+    /// The heap: a bounded cache may also hold more blocks; anything else may not.
+    fn heap_over(&self, g: Held) -> bool {
+        g.bytes > self.allow + SLACK || (self.allow == 0 && g.blocks > 0)
+    }
+
+    fn private_over(&self, g: Held) -> bool {
+        g.private > self.allow + COMMIT_SLACK
+    }
+
+    fn handles_over(&self, g: Held) -> bool {
+        g.handles > HANDLE_SLACK
+    }
+
+    /// Whether what the check saw is a leak (see [`Seen`]).
+    fn leaked(&self, s: &Seen) -> bool {
+        // Past the slack in the window judged and again in the next one.
+        let twice = |over: fn(&Check, Held) -> bool| over(self, s.first) && s.again.map_or(true, |a| over(self, a));
+        self.heap_over(s.first) || !self.driver && (twice(Check::private_over) || twice(Check::handles_over))
+    }
+}
+
+/// What a check saw: what the process gained from the middle round to the
+/// last (`first`), and, only when private bytes or handles gained more than
+/// their slack there, what it gained over as many rounds again (`again`).
+///
+/// # Steps and trends
+///
+/// The heap is this binary's own count, exact, and judged on `first` alone.
+/// Private bytes and handles are Windows' counts and move in steps nothing
+/// live makes: a heap keeps freed pages depending on the order threads freed
+/// them in (settled before each sample, [`lumel::sys::memory::settle`]),
+/// Windows starts and ends its own worker threads, a driver grows a pool
+/// once. Such a step comes once; a leak comes every round. So a gain past
+/// the slack fails only if the next window, as long, gains past it too: a
+/// leak big enough to pass the slack in one window passes it in every one,
+/// so nothing a single window caught is let through, and a step that came
+/// once is shown, not failed. The planted checks in `main` hold both sides:
+/// a megabyte and a handle a round outside the heap are caught, one 16 MB
+/// step is not.
+pub struct Seen {
+    pub first: Held,
+    pub again: Option<Held>,
 }
 
 fn gpu_checks() -> Vec<Check> {
@@ -285,20 +347,60 @@ fn gpu_checks() -> Vec<Check> {
     Vec::new()
 }
 
-/// Leaks planted on purpose: the checks must catch each, or they can't be trusted.
-fn planted() -> Vec<Check> {
+/// `bytes` of fresh private pages, written to, never freed: outside the
+/// heap, so only private bytes see them (as a driver's or the OS's would be).
+#[cfg(windows)]
+fn commit_outside_the_heap(bytes: usize) {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn VirtualAlloc(at: *mut u8, size: usize, kind: u32, protect: u32) -> *mut u8;
+    }
+    // MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE.
+    let p = unsafe { VirtualAlloc(std::ptr::null_mut(), bytes, 0x3000, 4) };
+    assert!(!p.is_null(), "VirtualAlloc");
+    unsafe { std::ptr::write_bytes(p, 1, bytes) };
+}
+
+/// Leaks planted on purpose, each with whether the checks must catch it:
+/// every leak must be caught, or the checks can't be trusted, and a step
+/// that comes once must not be (see [`Seen`]).
+fn planted() -> Vec<(Check, bool)> {
+    #[cfg(windows)]
+    let mut round = 0;
     vec![
-        Check::new("planted: one 48-byte block a round", || {
-            Box::leak(Box::new([0u8; 48]));
-        }),
-        Check::new("planted: 1 MB a round, touched", || {
-            Box::leak(vec![1u8; 1 << 20].into_boxed_slice());
-        }),
+        (
+            Check::new("planted: one 48-byte block a round", || {
+                Box::leak(Box::new([0u8; 48]));
+            }),
+            true,
+        ),
+        (
+            Check::new("planted: 1 MB a round, touched", || {
+                Box::leak(vec![1u8; 1 << 20].into_boxed_slice());
+            }),
+            true,
+        ),
         #[cfg(windows)]
-        Check::new("planted: a file handle a round", || {
-            // No heap at all, only a handle: only the handle count can see it.
-            std::mem::forget(std::fs::File::open("Cargo.toml").unwrap());
-        }),
+        (
+            Check::new("planted: a file handle a round", || {
+                // No heap at all, only a handle: only the handle count can see it.
+                std::mem::forget(std::fs::File::open("Cargo.toml").unwrap());
+            }),
+            true,
+        ),
+        #[cfg(windows)]
+        (Check::new("planted: 1 MB a round outside the heap", || commit_outside_the_heap(1 << 20)), true),
+        // Twice the commit slack, once, in the window judged (3 warm-up + 25 rounds come first).
+        #[cfg(windows)]
+        (
+            Check::new("planted: one 16 MB step outside the heap", move || {
+                round += 1;
+                if round == 31 {
+                    commit_outside_the_heap(16 << 20);
+                }
+            }),
+            false,
+        ),
     ]
 }
 
@@ -306,11 +408,17 @@ fn main() {
     let only: Vec<String> = std::env::args().skip(1).filter(|a| !a.starts_with('-')).collect();
     let wanted = |name: &str| only.is_empty() || only.iter().any(|o| name.contains(o.as_str()));
     let mut failed = Vec::new();
-    for mut check in planted() {
-        let g = check.growth();
-        let caught = check.leaked(g);
-        println!("leaks: {:<44} {}", check.name, if caught { "caught" } else { "MISSED" });
-        if !caught {
+    for (mut check, leak) in planted() {
+        let seen = check.growth();
+        let caught = check.leaked(&seen);
+        let verdict = match (leak, caught) {
+            (true, true) => "caught",
+            (true, false) => "MISSED",
+            (false, false) => "passed, as a step should",
+            (false, true) => "FAILED, though it is one step",
+        };
+        println!("leaks: {:<44} {verdict}", check.name);
+        if caught != leak {
             failed.push(check.name);
         }
     }
@@ -319,8 +427,8 @@ fn main() {
     let lists: [fn() -> Vec<Check>; 2] = [cycles::checks, gpu_checks];
     for mut check in lists.into_iter().flat_map(|list| list()).filter(|c| wanted(c.name)) {
         let start = std::time::Instant::now();
-        let g = check.growth();
-        let leaked = check.leaked(g);
+        let seen = check.growth();
+        let (g, leaked) = (seen.first, check.leaked(&seen));
         let verdict = match (leaked, check.known) {
             (false, None) => "ok",
             (true, None) => "LEAK",
@@ -338,6 +446,11 @@ fn main() {
             check.rounds,
             start.elapsed().as_secs_f64()
         );
+        if let Some(a) = seen.again {
+            let trend = if leaked { "grew again: a trend" } else { "a step, not a trend" };
+            let (p, h, n) = (a.private / 1024, a.handles, check.rounds - check.rounds / 2);
+            println!("       then {p:+} KB commit {h:+} handles over {n} rounds more: {trend}");
+        }
         match (leaked, check.known) {
             (true, Some(owner)) => println!("       owned by {owner}"),
             (false, Some(_)) => println!("       no longer grows: remove its known(...) mark"),
