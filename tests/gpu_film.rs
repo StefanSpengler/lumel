@@ -291,7 +291,9 @@ fn panes_keep_their_own_auto_exposure_on_both() {
         cpu.render_panes(scene, panes, time);
         gpu.render_panes(scene, panes, time).expect("the frame draws");
         let what = format!("frame {frame}: {} panes at {time} s", panes.len());
-        close(cpu.pixels(), &gpu.pixels().unwrap(), &what, (307, 0.198));
+        // At worst 279 pixels (19 panes, many pane edges), mean 0.180: held to the 288 (0.5%) it
+        // had before, 3% over, not 10%, so no limit is looser than it was.
+        close(cpu.pixels(), &gpu.pixels().unwrap(), &what, (288, 0.198));
     }
 }
 
