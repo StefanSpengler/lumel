@@ -1,7 +1,7 @@
 //! DXGI: the texel formats (`dxgiformat.h`), and the swap chain that puts
 //! finished frames on a window (slots from `dxgi.h`, `dxgi1_2.h` and `dxgi1_3.h`).
 
-use super::com::{check, create, Com, Guid, HResult};
+use super::com::{beside, check, create, Com, Guid, HResult};
 use super::win32::{CloseHandle, WaitForSingleObjectEx};
 use std::ffi::c_void;
 
@@ -124,25 +124,28 @@ impl SwapChain {
             alpha_mode: 0,
             flags: FLAG_FRAME_LATENCY_WAITABLE_OBJECT,
         };
-        let chain = create("CreateSwapChainForHwnd", |out| unsafe {
-            com_call!(
-                factory,
-                15,
-                fn(
-                    *mut c_void,
-                    *mut c_void,
-                    *const SwapChainDesc1,
-                    *const c_void,
-                    *mut c_void,
-                    *mut *mut c_void,
-                ) -> HResult,
-                queue.as_raw(),
-                hwnd,
-                &desc,
-                std::ptr::null(),
-                std::ptr::null_mut(),
-                out
-            )
+        // It makes the back buffers, Direct3D 12 resources: never while a queue is made or let go of.
+        let chain = beside(|| {
+            create("CreateSwapChainForHwnd", |out| unsafe {
+                com_call!(
+                    factory,
+                    15,
+                    fn(
+                        *mut c_void,
+                        *mut c_void,
+                        *const SwapChainDesc1,
+                        *const c_void,
+                        *mut c_void,
+                        *mut *mut c_void,
+                    ) -> HResult,
+                    queue.as_raw(),
+                    hwnd,
+                    &desc,
+                    std::ptr::null(),
+                    std::ptr::null_mut(),
+                    out
+                )
+            })
         })?;
         // Alt+Enter would switch to exclusive fullscreen, which this engine doesn't handle.
         unsafe { com_call!(factory, 8, fn(*mut c_void, u32) -> HResult, hwnd, MWA_NO_ALT_ENTER) };
@@ -205,10 +208,11 @@ impl SwapChain {
     pub fn resize(&self, width: u32, height: u32) -> Result<(), String> {
         // The flags must match the ones the swap chain was made with.
         let flags = FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
-        check(
-            unsafe { com_call!(self.com, 13, fn(u32, u32, u32, u32, u32) -> HResult, 0, width, height, 0, flags) },
-            "IDXGISwapChain::ResizeBuffers",
-        )
+        // It lets go of the old buffers and makes new ones: never while a queue is made or let go of.
+        let resized = beside(|| unsafe {
+            com_call!(self.com, 13, fn(u32, u32, u32, u32, u32) -> HResult, 0, width, height, 0, flags)
+        });
+        check(resized, "IDXGISwapChain::ResizeBuffers")
     }
 }
 
