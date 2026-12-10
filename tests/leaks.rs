@@ -408,6 +408,8 @@ fn main() {
     let only: Vec<String> = std::env::args().skip(1).filter(|a| !a.starts_with('-')).collect();
     let wanted = |name: &str| only.is_empty() || only.iter().any(|o| name.contains(o.as_str()));
     let mut failed = Vec::new();
+    #[cfg(windows)]
+    assert!(lumel::sys::memory::settle(), "Windows refused to settle the heaps (HeapOptimizeResources)");
     for (mut check, leak) in planted() {
         let seen = check.growth();
         let caught = check.leaked(&seen);

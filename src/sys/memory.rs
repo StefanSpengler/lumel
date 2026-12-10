@@ -48,7 +48,9 @@ struct Optimize {
 /// freed in, so without this, private bytes swing by megabytes from one
 /// moment to the next with nothing live changing (bounce light on four
 /// threads: 0 to +7.3 MB a round, the live heap exactly flat). Only free
-/// pages go, so a leak shows as before. False if Windows refused.
+/// pages go, so a leak shows as before. False if Windows refused. Not for a
+/// process whose other threads are measuring memory meanwhile (the lib's
+/// tests): it can take tens of MB from under them. `tests/leaks.rs` checks it.
 pub fn settle() -> bool {
     let info = Optimize { version: 1, flags: 0 };
     let len = std::mem::size_of::<Optimize>();
@@ -123,21 +125,23 @@ mod tests {
     }
 
     #[test]
-    fn every_heap_can_be_settled() {
-        // Its effect is measured in tests/leaks.rs, a process of its own:
-        // here other tests' threads move private bytes meanwhile.
-        assert!(super::settle(), "HeapOptimizeResources needs Windows 8.1 or later");
-    }
-
-    #[test]
     fn a_big_allocation_shows_in_private_bytes() {
-        let before = super::now().expect("Windows gives the numbers");
-        // black_box: else the compiler drops an allocation nothing reads.
-        let big = std::hint::black_box(vec![1u8; 64 << 20]);
-        let after = super::now().unwrap();
-        // Half of it: other tests' threads free memory meanwhile (seen: 64 MB showing as 59.9).
-        assert!(after.private_bytes >= before.private_bytes + (32 << 20), "{before:?} {after:?}");
-        assert!(after.handles > 0 && after.working_set > 0);
-        drop(big);
+        // Other tests' threads free memory meanwhile (seen: 64 MB showing as 59.9, and under
+        // load as 31.1), so it gets five tries: a count that misses the allocation misses it in all.
+        let mut seen = Vec::new();
+        for _ in 0..5 {
+            let before = super::now().expect("Windows gives the numbers");
+            // black_box: else the compiler drops an allocation nothing reads.
+            let big = std::hint::black_box(vec![1u8; 64 << 20]);
+            let after = super::now().unwrap();
+            drop(big);
+            assert!(after.handles > 0 && after.working_set > 0);
+            // Half of it at least.
+            if after.private_bytes >= before.private_bytes + (32 << 20) {
+                return;
+            }
+            seen.push((before, after));
+        }
+        panic!("64 MB never showed in private bytes: {seen:?}");
     }
 }
