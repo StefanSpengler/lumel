@@ -2564,8 +2564,10 @@ ShapeVertex vs_ui_shape(float2 pos : POSITION, uint index : INDEX) {
 
 int shape_isqrt(uint n) {
     uint r = (uint)sqrt((float)n);
-    [loop] while (r > 0 && r * r > n) { r--; }
-    [loop] while ((r + 1) * (r + 1) <= n) { r++; }
+    // The float root is at most one off; two fixed steps each way. (As `while` loops,
+    // WARP's Direct3D 12 got some roots wrong: shape edges a few levels off the CPU's.)
+    [unroll] for (uint k = 0; k < 2; k++) { r -= (r > 0 && r * r > n) ? 1u : 0u; }
+    [unroll] for (uint j = 0; j < 2; j++) { r += ((r + 1) * (r + 1) <= n) ? 1u : 0u; }
     return (int)r;
 }
 
