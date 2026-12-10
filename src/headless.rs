@@ -141,6 +141,9 @@ pub fn shot_gpu(
     if let Some(w) = lumel::gpu12::depth_of_field_warning(gpu, panes) {
         eprintln!("{w}");
     }
+    if let Some(w) = lumel::gpu12::motion_blur_warning(gpu, panes) {
+        eprintln!("{w}");
+    }
     if let Some(w) = lumel::gpu12::fog_warning(gpu, scene) {
         eprintln!("{w}");
     }
@@ -279,6 +282,9 @@ pub fn bench_gpu(
     let mut stepper = Stepper::new(place);
     let first = game.panes(&stepper.player, bench_view(game, place, &stepper.player, 0.0), 1.0);
     if let Some(w) = lumel::gpu12::depth_of_field_warning(gpu, &first) {
+        eprintln!("{w}");
+    }
+    if let Some(w) = lumel::gpu12::motion_blur_warning(gpu, &first) {
         eprintln!("{w}");
     }
     if let Some(w) = lumel::gpu12::fog_warning(gpu, game.scene()) {

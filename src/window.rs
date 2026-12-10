@@ -248,6 +248,8 @@ fn run_on(
     let mut said_no_ui = false;
     // Nor depth of field (not on Direct3D 11): said once too.
     let mut said_no_dof = false;
+    // Nor motion blur (not on Direct3D 11 or Vulkan): said once too.
+    let mut said_no_blur = false;
     // Nor fog (Vulkan): said once too.
     let mut said_no_fog = false;
     // Nor bounce light (Vulkan): said once too.
@@ -606,6 +608,10 @@ fn run_on(
                 if let (Some(w), false) = (lumel::gpu12::depth_of_field_warning(&*gpu, &panes), said_no_dof) {
                     eprintln!("{w}");
                     said_no_dof = true;
+                }
+                if let (Some(w), false) = (lumel::gpu12::motion_blur_warning(&*gpu, &panes), said_no_blur) {
+                    eprintln!("{w}");
+                    said_no_blur = true;
                 }
                 if let (Some(w), false) = (lumel::gpu12::fog_warning(&*gpu, scene), said_no_fog) {
                     eprintln!("{w}");

@@ -33,6 +33,10 @@ pub trait Card {
     fn draws_fog(&self) -> bool {
         true
     }
+    /// False on Direct3D 11 and Vulkan, which draw no motion blur.
+    fn draws_motion_blur(&self) -> bool {
+        false
+    }
     /// False on Vulkan, which draws no bounce light yet.
     fn draws_bounce(&self) -> bool {
         true
@@ -48,6 +52,13 @@ pub trait Card {
 pub fn depth_of_field_warning(card: &(impl Card + ?Sized), panes: &[Pane]) -> Option<String> {
     (!card.draws_depth_of_field() && panes.iter().any(|p| p.camera.film.dof.on)).then(|| {
         format!("warning: {} draws no depth of field; the picture is sharp (--d3d12 or --cpu draw it)", card.api_name())
+    })
+}
+
+/// The warning for `panes` that ask for motion blur `card` doesn't draw; callers say it once.
+pub fn motion_blur_warning(card: &(impl Card + ?Sized), panes: &[Pane]) -> Option<String> {
+    (!card.draws_motion_blur() && panes.iter().any(|p| p.camera.film.blur.shutter > 0.0)).then(|| {
+        format!("warning: {} draws no motion blur; the picture is sharp (--d3d12 or --cpu draw it)", card.api_name())
     })
 }
 
@@ -67,6 +78,9 @@ macro_rules! card {
     ($t:ty, $dof:expr) => {
         impl Card for $t {
             fn draws_depth_of_field(&self) -> bool {
+                $dof
+            }
+            fn draws_motion_blur(&self) -> bool {
                 $dof
             }
             fn settings(&self) -> &RenderSettings {
