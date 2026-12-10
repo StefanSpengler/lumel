@@ -32,6 +32,28 @@ struct Counters {
 extern "system" {
     fn K32GetProcessMemoryInfo(process: *mut c_void, counters: *mut Counters, cb: u32) -> i32;
     fn GetProcessHandleCount(process: *mut c_void, count: *mut u32) -> i32;
+    fn HeapSetInformation(heap: *mut c_void, class: u32, info: *const c_void, len: usize) -> i32;
+}
+
+/// `HEAP_OPTIMIZE_RESOURCES_INFORMATION` (winnt.h), version 1.
+#[repr(C)]
+struct Optimize {
+    version: u32,
+    flags: u32,
+}
+
+/// Asks every heap in this process to give back the pages it keeps free
+/// (`HeapSetInformation(NULL, HeapOptimizeResources)`, Windows 8.1 and
+/// later): what a heap keeps after a free depends on the order threads
+/// freed in, so without this, private bytes swing by megabytes from one
+/// moment to the next with nothing live changing (bounce light on four
+/// threads: 0 to +7.3 MB a round, the live heap exactly flat). Only free
+/// pages go, so a leak shows as before. False if Windows refused.
+pub fn settle() -> bool {
+    let info = Optimize { version: 1, flags: 0 };
+    let len = std::mem::size_of::<Optimize>();
+    // HeapOptimizeResources (3); a null heap means every heap of the process.
+    unsafe { HeapSetInformation(std::ptr::null_mut(), 3, (&info as *const Optimize).cast(), len) != 0 }
 }
 
 /// This process's memory, in bytes, and its open kernel handles.
@@ -98,6 +120,13 @@ mod tests {
         assert_eq!(std::mem::size_of::<super::VideoMemory>(), 32);
         // No graphics card (a server, a sandbox) is fine; one that answers gives a number.
         let _ = super::video_memory();
+    }
+
+    #[test]
+    fn every_heap_can_be_settled() {
+        // Its effect is measured in tests/leaks.rs, a process of its own:
+        // here other tests' threads move private bytes meanwhile.
+        assert!(super::settle(), "HeapOptimizeResources needs Windows 8.1 or later");
     }
 
     #[test]
