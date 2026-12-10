@@ -3,14 +3,16 @@
 //! pixels on one card and driver, so a change of a few pixels shows, as it
 //! did against Direct3D 11. `tests/pictures/card/` holds the graphics card's,
 //! each pixel within 3 levels (the limit Direct3D 11 was held to; bit for bit
-//! where that check was), compared only on the card `adapter.txt` names;
+//! where that check was), compared on the card `adapter.txt` names (another
+//! card is skipped, except with `LUMEL_EXPECT_GPU` set, where that fails);
 //! `tests/pictures/warp/` holds WARP's, bit for bit. Counts are saved as text
 //! beside them.
 //!
 //! A difference saves the new picture and one with the differences in red in
 //! TEMP and says where. When a change is meant (or the card's driver or
 //! Windows changed), look at them, then accept them by running the test that
-//! failed with `UPDATE_PICTURES=1`.
+//! failed with `UPDATE_PICTURES=1` and without `LUMEL_EXPECT_GPU` (with it,
+//! as in verify, saving is refused).
 
 #![allow(dead_code)]
 
@@ -27,35 +29,82 @@ pub const CARD: Saved = Saved { dir: "tests/pictures/card", tolerance: 3 };
 pub const CARD_EXACT: Saved = Saved { dir: "tests/pictures/card", tolerance: 0 };
 pub const WARP: Saved = Saved { dir: "tests/pictures/warp", tolerance: 0 };
 
-fn updating() -> bool {
-    std::env::var_os("UPDATE_PICTURES").is_some()
+/// What a check does here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    /// Save what was drawn as the new reference.
+    Update,
+    /// Compare with what was saved.
+    Compare,
+    /// Neither: saved on another adapter.
+    Skip,
+}
+
+/// Whether pictures are saved instead of compared, from `UPDATE_PICTURES` and whether
+/// `LUMEL_EXPECT_GPU` is set: only `UPDATE_PICTURES=1` saves (any other value compares), and
+/// never with `LUMEL_EXPECT_GPU` set, which verify sets: a run that passes there compared.
+pub fn updating(update: Option<&str>, expect_gpu: bool) -> Result<bool, String> {
+    match (update, expect_gpu) {
+        (Some("1"), true) => Err("UPDATE_PICTURES=1 and LUMEL_EXPECT_GPU are both set: pictures are saved only in a \
+                                  run of their own (remove LUMEL_EXPECT_GPU; in PowerShell, Remove-Item \
+                                  Env:UPDATE_PICTURES afterwards)"
+            .into()),
+        (Some("1"), false) => Ok(true),
+        _ => Ok(false),
+    }
+}
+
+/// Whether pictures saved on `saved` (adapter.txt's text, `None` without one) are compared on
+/// `adapter`. On another adapter they are skipped (said on stderr: another card rounds a level
+/// apart here and there), but not with `LUMEL_EXPECT_GPU` set: there that fails, so a card
+/// change can't turn every check off unnoticed.
+pub fn compared(saved: Option<&str>, adapter: &str, expect_gpu: bool) -> Result<bool, String> {
+    let saved = saved.map(str::trim);
+    if saved == Some(adapter) {
+        return Ok(true);
+    }
+    let what = match saved {
+        Some(s) => format!("saved on '{s}', this is '{adapter}'"),
+        None => "no adapter.txt saved".to_string(),
+    };
+    if expect_gpu {
+        return Err(format!(
+            "{what}, and LUMEL_EXPECT_GPU is set: draw them here and look at them, then save them with \
+             UPDATE_PICTURES=1 (without LUMEL_EXPECT_GPU)"
+        ));
+    }
+    eprintln!("{what}: not compared");
+    Ok(false)
 }
 
 impl Saved {
-    /// Whether this folder's pictures were saved on `adapter` (always, while updating them).
-    pub fn for_adapter(&self, adapter: &str) -> bool {
+    /// What a check of this folder does on `adapter` (see [`updating`] and [`compared`]).
+    pub fn mode(&self, adapter: &str) -> Result<Mode, String> {
+        let expect_gpu = std::env::var_os("LUMEL_EXPECT_GPU").is_some();
         let file = Path::new(self.dir).join("adapter.txt");
-        if updating() {
+        if updating(std::env::var("UPDATE_PICTURES").ok().as_deref(), expect_gpu)? {
             std::fs::create_dir_all(self.dir).unwrap();
             std::fs::write(&file, adapter).unwrap();
-            return true;
+            return Ok(Mode::Update);
         }
-        let saved = std::fs::read_to_string(&file).unwrap_or_default();
-        if saved.trim() != adapter {
-            eprintln!("{}: saved on '{}', this is '{adapter}': not compared", self.dir, saved.trim());
+        let saved = std::fs::read_to_string(&file).ok();
+        match compared(saved.as_deref(), adapter, expect_gpu) {
+            Ok(true) => Ok(Mode::Compare),
+            Ok(false) => Ok(Mode::Skip),
+            Err(e) => Err(format!("{}: {e}", self.dir)),
         }
-        saved.trim() == adapter
     }
 
     /// `pixels` (`width` wide) against the saved `name`.png: `Err` says how they differ and where
     /// the new picture went. While updating, saves them instead.
     pub fn check(&self, adapter: &str, name: &str, pixels: &[u32], width: usize) -> Result<(), String> {
-        if !self.for_adapter(adapter) {
+        let mode = self.mode(adapter)?;
+        if mode == Mode::Skip {
             return Ok(());
         }
         let (height, path) = (pixels.len() / width, Path::new(self.dir).join(format!("{name}.png")));
         let save = |p: &PathBuf, px: &[u32]| lumel::png::save(p.to_str().unwrap(), width, height, px).unwrap();
-        if updating() {
+        if mode == Mode::Update {
             save(&path, pixels);
             return Ok(());
         }
@@ -85,11 +134,12 @@ impl Saved {
 
     /// `text` (counts) against the saved `name`.txt, the same way.
     pub fn check_text(&self, adapter: &str, name: &str, text: &str) -> Result<(), String> {
-        if !self.for_adapter(adapter) {
+        let mode = self.mode(adapter)?;
+        if mode == Mode::Skip {
             return Ok(());
         }
         let path = Path::new(self.dir).join(format!("{name}.txt"));
-        if updating() {
+        if mode == Mode::Update {
             std::fs::write(&path, text).unwrap();
             return Ok(());
         }
@@ -106,7 +156,7 @@ pub fn assert_none(failures: &[String], test: &str) {
     assert!(
         failures.is_empty(),
         "\n{}\n\nIf the change is meant (or the card's driver changed), look at the new pictures, then accept \
-         them with:\n  UPDATE_PICTURES=1 cargo test --release --test {test}\n",
+         them with (LUMEL_EXPECT_GPU not set):\n  UPDATE_PICTURES=1 cargo test --release --test {test}\n",
         failures.join("\n")
     );
 }

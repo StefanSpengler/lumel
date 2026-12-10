@@ -137,7 +137,7 @@ fn a_five_centimetre_move_on_the_card_differs_from_what_was_saved() {
     scene.objects[ball].position.x += 0.05;
     d12.render(&scene, &World::Demo.default_camera(), TIME).unwrap();
     let (moved, adapter) = (d12.pixels().unwrap(), d12.adapter().to_string());
-    if std::env::var_os("UPDATE_PICTURES").is_none() && saved::CARD.for_adapter(&adapter) {
+    if saved::CARD.mode(&adapter).unwrap() == saved::Mode::Compare {
         assert!(saved::CARD.check(&adapter, "gpu12-demo-lit", &moved, W).is_err(), "3 levels see a 5 cm move");
     }
 }
