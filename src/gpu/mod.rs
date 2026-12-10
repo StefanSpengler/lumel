@@ -69,6 +69,11 @@
 //! - No graphics card or a broken driver: Direct3D 12 falls back to WARP by
 //!   itself (`adapter` says "Microsoft Basic Render Driver"); `--software`
 //!   forces it.
+//! - A test binary dies inside a driver (`nvwgf2umx`, `d3d10warp`): its tests'
+//!   renderers share the one device a process gets per card, on several
+//!   threads. Windows keeps a dump in `%LOCALAPPDATA%\CrashDumps` (`cdb -z`,
+//!   `.ecxr`, `kc`). Known: WARP drawing on two threads (the tests'
+//!   `warp_alone`), a queue made or let go of beside a resource (`sys::com::alone`).
 
 pub(crate) mod ao;
 pub(crate) mod atmosphere;

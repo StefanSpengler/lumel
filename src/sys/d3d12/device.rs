@@ -5,7 +5,7 @@
 
 use super::Message;
 use super::*;
-use crate::sys::com::{check, create, Com, HResult};
+use crate::sys::com::{beside, check, create, Com, HResult};
 use std::ffi::{c_void, CStr};
 use std::ptr::null;
 
@@ -157,7 +157,8 @@ impl Device {
         Features { binding_tier, shader_model, raytracing_tier }
     }
 
-    /// A committed resource in a heap of `heap` type (`HEAP_*`), starting in `state`.
+    /// A committed resource in a heap of `heap` type (`HEAP_*`), starting in
+    /// `state`; never made while a queue is (`com::alone`).
     pub fn resource(
         &self,
         heap: u32,
@@ -167,27 +168,29 @@ impl Device {
     ) -> Result<Resource, String> {
         let props = HeapProperties { kind: heap, ..Default::default() };
         let clear = clear.map_or(null(), |c| c as *const ClearValue);
-        create("CreateCommittedResource", |out| unsafe {
-            com_call!(
-                self.com,
-                27,
-                fn(
-                    *const HeapProperties,
-                    u32,
-                    *const ResourceDesc,
-                    u32,
-                    *const ClearValue,
-                    *const Guid,
-                    *mut *mut c_void,
-                ) -> HResult,
-                &props,
-                0,
-                desc,
-                state,
-                clear,
-                &IID_RESOURCE,
-                out
-            )
+        beside(|| {
+            create("CreateCommittedResource", |out| unsafe {
+                com_call!(
+                    self.com,
+                    27,
+                    fn(
+                        *const HeapProperties,
+                        u32,
+                        *const ResourceDesc,
+                        u32,
+                        *const ClearValue,
+                        *const Guid,
+                        *mut *mut c_void,
+                    ) -> HResult,
+                    &props,
+                    0,
+                    desc,
+                    state,
+                    clear,
+                    &IID_RESOURCE,
+                    out
+                )
+            })
         })
         .map(Resource)
     }

@@ -574,5 +574,7 @@ impl Drop for D3d12Renderer {
         // Nothing may be released while the card still reads it.
         let _ = self.close_frame();
         let _ = self.frames.wait_idle(&self.device);
+        // The swap chain holds the queue: gone first, the queue's last release is its own, alone (`com::alone`).
+        self.swap = None;
     }
 }

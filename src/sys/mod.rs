@@ -11,8 +11,8 @@
 //! SDK headers, each slot number commented. When the card draws garbage,
 //! compare these layouts and slot numbers against the headers first.
 //!
-//! Files: `com.rs` (Com: an owned COM pointer, AddRef/Release; `com_call!`:
-//! call a vtable slot; Guid), `win32.rs` (user32/kernel32 functions and
+//! Files: `com.rs` (Com: an owned COM pointer, AddRef/Release; `alone`: calls
+//! no release may overlap; `com_call!`: call a vtable slot; Guid), `win32.rs` (user32/kernel32 functions and
 //! constants for the window, process CPU time), `wasapi.rs` (Enumerator:
 //! default output; Device: name; Stream: shared mode, float stereo 48 kHz,
 //! IAudioClient3 small periods if the engine mixes that, else

@@ -3,28 +3,32 @@
 
 use super::*;
 use crate::sys::audio_thread::Event;
-use crate::sys::com::{check, create, Com, HResult};
+use crate::sys::com::{alone, check, create, Com, HResult};
 use crate::sys::win32::WaitForSingleObjectEx;
 use std::ffi::c_void;
+use std::mem::ManuallyDrop;
 
-/// The queue command lists run on, in order.
-pub struct Queue(pub Com);
+/// The queue command lists run on, in order. Made and let go of [`alone`]
+/// (why: there), so no resource is made or let go of meanwhile.
+pub struct Queue(pub ManuallyDrop<Com>);
 
 impl Queue {
     /// A direct queue (draws, compute and copies) at normal priority.
     pub fn new(device: &Device) -> Result<Queue, String> {
         let desc = [LIST_DIRECT, 0, 0, 0];
-        create("CreateCommandQueue", |out| unsafe {
-            com_call!(
-                device.com,
-                8,
-                fn(*const u32, *const Guid, *mut *mut c_void) -> HResult,
-                desc.as_ptr(),
-                &IID_QUEUE,
-                out
-            )
+        alone(|| {
+            create("CreateCommandQueue", |out| unsafe {
+                com_call!(
+                    device.com,
+                    8,
+                    fn(*const u32, *const Guid, *mut *mut c_void) -> HResult,
+                    desc.as_ptr(),
+                    &IID_QUEUE,
+                    out
+                )
+            })
         })
-        .map(Queue)
+        .map(|com| Queue(ManuallyDrop::new(com)))
     }
 
     pub fn execute(&self, list: &CommandList) {
@@ -42,6 +46,13 @@ impl Queue {
         let mut f = 0u64;
         unsafe { com_call!(self.0, 16, fn(*mut u64) -> HResult, &mut f) };
         f
+    }
+}
+
+impl Drop for Queue {
+    fn drop(&mut self) {
+        // SAFETY: taken once, here, and never touched again.
+        unsafe { ManuallyDrop::take(&mut self.0) }.release_alone();
     }
 }
 
