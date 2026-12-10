@@ -13,7 +13,7 @@
 //! function of what is lit: no frame number, no clock, nothing that crawls
 //! when the camera moves, and the card reads the same maps the same way
 //! (`spot_soft` in `shaders.hlsl`). The map has no more detail than
-//! its 512 texels: a wider light takes a wider filter and a few more taps
+//! its 512 texels: a wider light takes a wider filter and more taps
 //! (`filter_taps`), and every tap compares bilinearly (the card's comparison
 //! sampler, done by hand so both read the same weights). A stored depth only
 //! counts as a blocker when it is in front by more than the lit surface's own
@@ -25,13 +25,13 @@ use super::spot_shadows::{NORMAL_TEXELS, TOWARD_TEXELS};
 use crate::math::{Vec3, Vec4};
 
 /// Taps in the blocker search and in the filter.
-pub const SEARCH_TAPS: u32 = 24;
+pub const SEARCH_TAPS: u32 = 64;
 /// The filter's taps: `BASE + PER_TEXEL * radius`, between the least and the most. Each
 /// tap is a bilinear comparison (2x2 texels).
-pub const FILTER_BASE_TAPS: f32 = 8.0;
-pub const FILTER_TAPS_PER_TEXEL: f32 = 2.0;
-pub const FILTER_MIN_TAPS: f32 = 16.0;
-pub const FILTER_MAX_TAPS: f32 = 48.0;
+pub const FILTER_BASE_TAPS: f32 = 16.0;
+pub const FILTER_TAPS_PER_TEXEL: f32 = 4.0;
+pub const FILTER_MIN_TAPS: f32 = 32.0;
+pub const FILTER_MAX_TAPS: f32 = 96.0;
 /// The blocker search reaches this many light radii from the lit point.
 pub const SEARCH_REACH: f32 = 2.5;
 /// The widest the search and the filter go, in texels.
@@ -41,7 +41,9 @@ pub const MIN_RADIUS: f32 = 1.5;
 /// The smallest cosine between normal and light the surface's tilt is taken at (a grazing surface).
 pub const MIN_COS: f32 = 0.1;
 /// Blocker hits (of `SEARCH_TAPS`) from which the search's penumbra width is believed in full.
-pub const TRUSTED_HITS: f32 = 4.0;
+pub const TRUSTED_HITS: f32 = 11.0;
+/// Hits below which the shadow is only partly applied.
+pub const FADE_HITS: f32 = 3.0;
 /// The golden angle, which spreads a spiral's taps evenly.
 const GOLDEN: f32 = 2.399_963_3;
 /// Places per metre the noise changes at.
@@ -96,17 +98,23 @@ impl SpotShadows {
         // between its normal and the light.
         let cos = n.dot(l).clamp(MIN_COS, 1.0);
         let tilt = (1.0 - cos * cos).sqrt() / cos;
-        let (mut sum, mut found) = (0.0, 0u32);
-        for i in 0..SEARCH_TAPS {
+        let probe = |i: u32, (sum, found): &mut (f32, u32)| {
             let (dx, dy) = tap(i, SEARCH_TAPS, turn);
             let stored = read(u + dx * search, v + dy * search);
-            // Only a caster clearly in front counts: the receiver's own surface, tilted across the search, is not one.
-            let gap = p.w - t.linear(stored);
-            if depth > stored && gap > texel * (1.0 + (dx * dx + dy * dy).sqrt() * search * tilt) {
-                sum += p.w - gap;
-                found += 1;
+            if depth > stored {
+                // Only a caster clearly in front counts: the receiver's own surface, tilted across the search, is not one.
+                let gap = p.w - t.linear(stored);
+                if gap > texel * (1.0 + (dx * dx + dy * dy).sqrt() * search * tilt) {
+                    *sum += p.w - gap;
+                    *found += 1;
+                }
             }
+        };
+        let mut seen = (0.0, 0u32);
+        for i in 0..SEARCH_TAPS {
+            probe(i, &mut seen);
         }
+        let (sum, found) = seen;
         if found == 0 {
             return 1.0;
         }
@@ -123,7 +131,10 @@ impl SpotShadows {
             let (dx, dy) = tap(i, count, turn);
             lit += map.compare(u + dx * radius, v + dy * radius, depth);
         }
-        lit / count as f32
+        // A shadow the search only grazed (a few hits) is as faint as it is rare: it fades in with the hits, so the
+        // edge of where blockers are found is not a step.
+        let share = (found as f32 / FADE_HITS).min(1.0);
+        1.0 - (1.0 - lit / count as f32) * share
     }
 }
 

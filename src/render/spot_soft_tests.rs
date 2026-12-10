@@ -111,9 +111,9 @@ fn a_thin_poles_shadow_has_no_specks() {
     let soft = 1.15;
     // Along the shadow, from 0.6 m past the pole's foot: 14,000 points 7 mm apart.
     let mut worst = (1.0, 0.0, 0.0);
-    let mut z = -0.95;
+    let (mut jump, mut z) = (0.0f32, -0.95);
     while z < -0.55 {
-        let mut x = -3.2;
+        let (mut x, mut last) = (-3.2, None);
         while x < -1.9 {
             let q = Vec3::new(x, 0.0, z);
             let to = lamps[0].at - q;
@@ -121,9 +121,13 @@ fn a_thin_poles_shadow_has_no_specks() {
             if s < worst.0 {
                 worst = (s, x, z);
             }
+            // Neighbouring points differ only by the fixed noise, never by a step.
+            jump = jump.max(last.map_or(0.0, |l: f32| (s - l).abs()));
+            last = Some(s);
             x += 0.007;
         }
         z += 0.007;
     }
     assert!(worst.0 > 0.6, "a speck: {worst:?}");
+    assert!(jump < 0.15, "grain: neighbouring points differ by {jump}");
 }

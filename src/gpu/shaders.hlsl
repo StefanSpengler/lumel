@@ -945,14 +945,14 @@ static const float AREA_SQUARE_RADIUS = 1.2533141;
 static const float AREA_SMALL = 0.0625;
 static const float SOFT_GOLDEN = 2.3999633;
 static const float SOFT_GRAIN = 512.0;
-static const uint SOFT_SEARCH_TAPS = 24;
-static const float SOFT_BASE_TAPS = 8.0;
-static const float SOFT_TAPS_PER_TEXEL = 2.0;
-static const float SOFT_MIN_TAPS = 16.0;
-static const float SOFT_MAX_TAPS = 48.0;
+static const uint SOFT_SEARCH_TAPS = 64;static const float SOFT_BASE_TAPS = 16.0;
+static const float SOFT_TAPS_PER_TEXEL = 4.0;
+static const float SOFT_MIN_TAPS = 32.0;
+static const float SOFT_MAX_TAPS = 96.0;
 static const float SOFT_SEARCH_REACH = 2.5;
 static const float SOFT_MIN_COS = 0.1;
-static const float SOFT_TRUSTED_HITS = 4.0;
+static const float SOFT_TRUSTED_HITS = 11.0;
+static const float SOFT_FADE_HITS = 3.0;
 static const float SOFT_MAX_RADIUS = 40.0;
 static const float SOFT_MIN_RADIUS = 1.5;
 
@@ -1159,10 +1159,12 @@ float spot_soft(uint t, float3 world, float3 n, float3 l, float d, float soft) {
         sincos((float)i * SOFT_GOLDEN + turn, s, c);
         int x = clamp((int)floor(u + c * r * search), 0, last), y = clamp((int)floor(v + s * r * search), 0, last);
         float stored = spot_maps.Load(int4(x, y, t, 0));
-        float gap = p.w - soft_depth(t, stored);
-        if (depth > stored && gap > texel * (1.0 + r * search * tilt)) {
-            sum += p.w - gap;
-            found++;
+        if (depth > stored) {
+            float gap = p.w - soft_depth(t, stored);
+            if (gap > texel * (1.0 + r * search * tilt)) {
+                sum += p.w - gap;
+                found++;
+            }
         }
     }
     if (found == 0) {
@@ -1180,7 +1182,8 @@ float spot_soft(uint t, float3 world, float3 n, float3 l, float d, float soft) {
         sincos((float)j * SOFT_GOLDEN + turn, s, c);
         lit += soft_compare(t, u + c * r * radius, v + s * r * radius, depth);
     }
-    return lit / (float)count;
+    float share = min((float)found / SOFT_FADE_HITS, 1.0);
+    return 1.0 - (1.0 - lit / (float)count) * share;
 }
 
 // area.rs's shine: what an area lamp adds at world.
