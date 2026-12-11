@@ -270,7 +270,7 @@ impl Game {
         if self.get(id).is_none() {
             return false;
         }
-        if !self.rules.doomed.iter().any(|d| d.0 == id) {
+        if self.rules.queued_removals.insert((id.index, id.generation)) {
             let depth = self.rules.depth_now();
             self.rules.doomed.push((id, cause, depth));
         }
@@ -284,6 +284,7 @@ impl Game {
     pub(super) fn remove_doomed(&mut self, first: Vec<ObjectId>, player: &mut Player) {
         let mut batch: Vec<Doomed> = first.into_iter().map(|id| (id, None, 0, false)).collect();
         loop {
+            self.rules.queued_removals.clear();
             batch.extend(std::mem::take(&mut self.rules.doomed).into_iter().map(|(id, c, d)| (id, c, d, true)));
             if batch.is_empty() {
                 return;

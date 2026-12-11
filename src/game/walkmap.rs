@@ -98,17 +98,28 @@ impl Game {
         let Some(mut w) = self.walkmap.take() else { return };
         let now = self.blockers_now();
         if now != w.blockers {
+            // Tag lists are sorted by slot. Merge once, retaining old and
+            // new footprints separately for long-distance teleports.
             let mut areas = Vec::new();
-            for &(slot, b) in &w.blockers {
-                if !now.iter().any(|&(s, n)| s == slot && n == b) {
-                    areas.push(b);
-                }
-            }
+            let mut old = w.blockers.iter().copied().peekable();
             for &(slot, b) in &now {
-                if !w.blockers.iter().any(|&(s, o)| s == slot && o == b) {
-                    areas.push(b);
+                while old.peek().is_some_and(|&(i, _)| i < slot) {
+                    areas.push(old.next().unwrap().1);
                 }
+                if old.peek().is_some_and(|&(i, _)| i == slot) {
+                    let before = old.next().unwrap().1;
+                    if before == b {
+                        continue;
+                    }
+                    if crate::collision::boxes_meet(&before, &b) {
+                        areas.push(Aabb::new(before.min.min(b.min), before.max.max(b.max)));
+                        continue;
+                    }
+                    areas.push(before);
+                }
+                areas.push(b);
             }
+            areas.extend(old.map(|(_, b)| b));
             let source = self.map_source(&w);
             for area in areas {
                 w.map.rebuild(&area, &source);

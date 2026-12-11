@@ -527,6 +527,8 @@ pub struct Game {
     /// Every name an object has had since the start (for `expect gone`), a
     /// copy's numbers as runs so a spawner running for hours adds nothing (`names.rs`).
     names: names::Names,
+    // Live names include templates. Duplicate names resolve in slot order.
+    by_name: std::collections::HashMap<String, Vec<u32>>,
     start: Camera,
     score: u32,
     /// World steps since the start (spawner timers count these).
@@ -753,6 +755,10 @@ impl Game {
 
     fn new(scene: Scene, things: Vec<Thing>, start: Camera) -> Game {
         let active = (0..things.len() as u32).filter(|&i| things[i as usize].active()).collect();
+        let mut by_name = std::collections::HashMap::<String, Vec<u32>>::with_capacity(things.len());
+        for (i, t) in things.iter().enumerate() {
+            by_name.entry(t.name.to_ascii_lowercase()).or_default().push(i as u32);
+        }
         let names = things.iter().map(|t| t.name.to_ascii_lowercase()).collect();
         let mut anims = anim::Anims::default();
         anims.any = things.iter().any(|t| t.anim.is_some());
@@ -765,6 +771,7 @@ impl Game {
             free,
             active,
             names,
+            by_name,
             start,
             score,
             steps,
@@ -990,7 +997,15 @@ impl Game {
 
     /// The first live object called `name` (any case), templates included.
     pub fn find(&self, name: &str) -> Option<ObjectId> {
-        self.things().find(|(_, t)| t.name.eq_ignore_ascii_case(name)).map(|(id, _)| id)
+        let lower;
+        let key = if name.bytes().any(|b| b.is_ascii_uppercase()) {
+            lower = name.to_ascii_lowercase();
+            lower.as_str()
+        } else {
+            name
+        };
+        let index = *self.by_name.get(key)?.first()?;
+        Some(ObjectId { index, generation: self.slots[index as usize].generation })
     }
 
     /// Whether an object called `name` (any case) was ever in this world, alive now or not.
@@ -1001,6 +1016,7 @@ impl Game {
     /// Adds an object, in the last freed slot if there is one.
     pub fn spawn(&mut self, thing: Thing) -> ObjectId {
         self.names.add(&thing.name);
+        let key = thing.name.to_ascii_lowercase();
         let active = thing.active();
         let reach = thing.reach();
         let scripted = thing.script.is_some(); // only scripts' load sets it
@@ -1015,6 +1031,8 @@ impl Game {
                 ObjectId { index: self.slots.len() as u32 - 1, generation: 0 }
             }
         };
+        let ids = self.by_name.entry(key).or_default();
+        ids.insert(ids.partition_point(|&i| i < id.index), id.index);
         self.pending.push(id.index);
         if scripted {
             self.unadopted.push(id);
@@ -1054,6 +1072,17 @@ impl Game {
         let slot = &mut self.slots[id.index as usize];
         let gone = slot.thing.take().expect("checked above");
         slot.generation += 1;
+        let key = gone.name.to_ascii_lowercase();
+        let ids = self.by_name.get_mut(&key).expect("live name");
+        ids.remove(ids.binary_search(&id.index).expect("live slot"));
+        if ids.is_empty() {
+            self.by_name.remove(&key);
+        }
+        if gone.script.is_some() {
+            if let Some(s) = &mut self.scripts {
+                s.invalidate();
+            }
+        }
         self.keep_spare(&gone);
         // The slot's next object starts with no tags and no light.
         self.tags.give(id.index, TagSet::default(), !gone.template);

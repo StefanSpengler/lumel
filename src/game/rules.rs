@@ -187,6 +187,7 @@ pub(super) struct Rules {
     said: Vec<String>,
     /// To go at the end of the step: (what, who asked, depth of its event).
     pub(super) doomed: Vec<(ObjectId, Option<ObjectId>, u8)>,
+    pub(super) queued_removals: std::collections::HashSet<(u32, u32)>,
     /// Attached objects' slots, parents before children.
     pub(super) linked: Vec<u32>,
     /// What each of `linked` needs to be placed again (`attach.rs`).
