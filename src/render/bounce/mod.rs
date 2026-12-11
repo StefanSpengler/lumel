@@ -350,6 +350,18 @@ impl Probes {
         }
         self.world.update(scene, time, threads);
         let lamps = placed_lamps(scene, time);
+        let lamp_tree = (lamps.len() >= 32).then(|| {
+            crate::collision::Bvh::new(
+                lamps
+                    .iter()
+                    .enumerate()
+                    .map(|(i, l)| {
+                        let r = Vec3::splat(l.range * 1.00001 + 1e-5);
+                        (i as u32, crate::math::Aabb::new(l.at - r, l.at + r))
+                    })
+                    .collect(),
+            )
+        });
         let layout = self.volume.as_ref().expect("a plan with work has a volume").layout;
         let count = layout.count();
         match plan {
@@ -361,6 +373,7 @@ impl Probes {
                         env: &scene.env,
                         sky,
                         lamps: &lamps,
+                        lamp_tree: lamp_tree.as_ref(),
                         before,
                         dirs: &self.dirs,
                         weights: &self.weights,
@@ -377,6 +390,7 @@ impl Probes {
                     env: &scene.env,
                     sky,
                     lamps: &lamps,
+                    lamp_tree: lamp_tree.as_ref(),
                     before,
                     dirs: &self.dirs,
                     weights: &self.weights,

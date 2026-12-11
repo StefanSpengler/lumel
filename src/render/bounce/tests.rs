@@ -361,3 +361,17 @@ fn a_brighter_intensity_brightens_only_the_bounced_part() {
     let two = updated(&scene, 2).volume().unwrap().sample(at, down, down, down).unwrap().0;
     assert!(two.y > 1.8 * one.y && two.y < 2.2 * one.y, "{one:?} {two:?}");
 }
+
+#[test]
+fn indexed_lamps_match_the_same_local_lighting() {
+    let mut scene = floor_scene();
+    scene.lights.push(crate::scene::Light::point(Vec3::UP));
+    let one = updated(&scene, 1);
+    for i in 0..64 {
+        scene.lights.push(crate::scene::Light::point(Vec3::new(500.0 + i as f32, 1.0, 0.0)));
+    }
+    assert!(placed_lamps(&scene, 0.0).len() >= 32);
+    let many = updated(&scene, 2);
+    let sample = |p: &Probes| p.volume().unwrap().sample(Vec3::UP, Vec3::UP, Vec3::UP, Vec3::UP).unwrap();
+    assert_eq!(sample(&one), sample(&many));
+}
