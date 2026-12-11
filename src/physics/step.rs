@@ -97,9 +97,7 @@ fn find_contacts(w: &mut World, s: &mut Scratch, dt: f32, statics: &dyn Statics)
         .filter_map(|c| [c.a, c.b].into_iter().find_map(|s| w.body(s).filter(|b| !b.awake).map(|b| b.group)))
         .collect();
     w.contacts = new;
-    for g in groups {
-        w.wake_group(g);
-    }
+    w.wake_groups(&groups);
 }
 
 /// The contacts of body `pairs` (warm started from `old`) onto `out`, in

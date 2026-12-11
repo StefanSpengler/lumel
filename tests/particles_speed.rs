@@ -12,6 +12,7 @@ use lumel::render::Renderer;
 use lumel::scene::Scene;
 use std::time::Instant;
 
+#[cfg(windows)]
 #[link(name = "kernel32")]
 extern "system" {
     fn GetCurrentProcess() -> isize;
@@ -19,10 +20,16 @@ extern "system" {
 }
 
 /// Processor cycles of the whole process so far (every thread), in millions.
+#[cfg(windows)]
 fn mega_cycles() -> f64 {
     let mut cycles = 0;
     unsafe { QueryProcessCycleTime(GetCurrentProcess(), &mut cycles) };
     cycles as f64 / 1e6
+}
+
+#[cfg(not(windows))]
+fn mega_cycles() -> f64 {
+    f64::NAN
 }
 
 /// Median, lowest and highest wall time of 7 runs, and the median processor time (all threads).

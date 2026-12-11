@@ -1201,7 +1201,7 @@ mod tests {
         #[cfg(windows)]
         let bad = std::os::windows::ffi::OsStringExt::from_wide(&[0xD800]);
         #[cfg(unix)]
-        let bad = std::os::unix::ffi::OsStrExt::from_bytes(&[0xff]).to_os_string();
+        let bad = <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(&[0xff]).to_os_string();
         let err = parse_os(["--obj".into(), bad]).unwrap_err();
         assert!(err.contains("not valid text"), "{err}");
         assert_eq!(parse_os(["bench".into()]).unwrap().command, Command::Bench);

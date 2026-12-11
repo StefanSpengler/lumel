@@ -30,7 +30,7 @@
 //!
 //! # Memory
 //!
-//! Times go into a fixed histogram (0.01 ms steps up to 100 ms, 40 KB), not
+//! Times go into a fixed histogram (0.01 ms steps to 100 ms, then 1 ms to 10 s), not
 //! a list of samples: a run of any length stays the same size. Only the
 //! worst frame is kept whole.
 //!
@@ -53,7 +53,16 @@ pub use run::{ms, RunFrames};
 
 /// Histogram steps, and how many: 0.01 ms up to 100 ms; longer frames share the last one.
 const STEP_MS: f64 = 0.01;
-const STEPS: usize = 10_000;
+const FINE: usize = 10_000;
+const STEPS: usize = FINE + 9_900;
+
+fn bucket(ms: f64) -> usize {
+    if ms < 100.0 {
+        (ms.max(0.0) / STEP_MS) as usize
+    } else {
+        FINE + (ms - 100.0).min((STEPS - FINE - 1) as f64) as usize
+    }
+}
 
 /// What one frame cost, in milliseconds.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -93,7 +102,7 @@ impl Parts {
     }
 }
 
-/// Times in milliseconds, counted in 0.01 ms steps up to 100 ms (longer
+/// Times in milliseconds, counted in fine steps then whole milliseconds up to 10 s (longer
 /// ones share the last step), and the longest exactly: the same size
 /// however many are added.
 pub struct Histogram {
@@ -110,7 +119,7 @@ impl Default for Histogram {
 
 impl Histogram {
     pub fn add(&mut self, ms: f64) {
-        self.counts[((ms.max(0.0) / STEP_MS) as usize).min(STEPS - 1)] += 1;
+        self.counts[bucket(ms)] += 1;
         self.n += 1;
         self.max = self.max.max(ms);
     }
@@ -124,7 +133,7 @@ impl Histogram {
     }
 
     /// The time that fraction `q` of them stay at or under (to the next
-    /// 0.01 ms; never past the longest), `None` when empty.
+    /// bucket edge; never past the longest), `None` when empty.
     pub fn percentile(&self, q: f64) -> Option<f64> {
         let rank = ((q * self.n as f64).ceil() as usize).clamp(1, self.n.max(1));
         let mut seen = 0;
@@ -132,15 +141,22 @@ impl Histogram {
             seen += n as usize;
             if seen >= rank {
                 // The last step holds every longer one: only the longest is known there.
-                return Some(if i + 1 == STEPS { self.max } else { ((i + 1) as f64 * STEP_MS).min(self.max) });
+                let upper = if i < FINE {
+                    (i + 1) as f64 * STEP_MS
+                } else if i + 1 == STEPS {
+                    self.max
+                } else {
+                    101.0 + (i - FINE) as f64
+                };
+                return Some(upper.min(self.max));
             }
         }
         None
     }
 
-    /// How many are longer than `ms` (to the 0.01 ms step).
+    /// How many are longer than `ms` (to the bucket width).
     pub fn above(&self, ms: f64) -> usize {
-        let from = ((ms / STEP_MS) as usize + 1).min(STEPS);
+        let from = bucket(ms) + 1;
         self.counts[from..].iter().map(|&n| n as usize).sum()
     }
 }
@@ -311,6 +327,17 @@ mod tests {
         t.add(0, frame(250.0, 0.0, None));
         assert_eq!((t.percentile(0.99), t.worst_ms()), (250.0, 250.0));
         assert_eq!(FrameTimes::default().percentile(0.99), 0.0);
+    }
+
+    #[test]
+    fn slow_frames_keep_distinct_percentiles() {
+        let mut h = Histogram::default();
+        for ms in [99.99, 100.1, 200.2, 900.3, 15000.0] {
+            h.add(ms);
+        }
+        assert_eq!(h.percentile(0.5), Some(201.0));
+        assert_eq!(h.above(150.0), 3);
+        assert_eq!(h.percentile(0.99), Some(15000.0));
     }
 
     #[test]

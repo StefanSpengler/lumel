@@ -304,3 +304,20 @@ fn a_fixed_run_ends_in_the_same_bits_every_time() {
     // Pinned: a change to the maths changes this (update it if meant).
     assert_eq!(a.state_hash(), 1402365818069343141, "the pinned hash of the pile run");
 }
+
+#[test]
+fn sparse_appends_replacements_and_batch_wakes_keep_slot_order() {
+    let mut w = World::new();
+    for slot in [2, 50, 4000, 10, 50] {
+        w.add(slot, &cube(Vec3::ZERO, 0.25));
+    }
+    assert_eq!(w.states().map(|b| b.slot).collect::<Vec<_>>(), [2, 10, 50, 4000]);
+    for b in &mut w.bodies {
+        b.awake = false;
+        b.group = if b.slot == 50 { 2 } else { b.slot };
+    }
+    w.wake_groups(&[2, 4000, 2]);
+    assert_eq!(w.states().filter(|b| b.awake).map(|b| b.slot).collect::<Vec<_>>(), [2, 50, 4000]);
+    assert!(w.state(11).is_none());
+    assert_eq!(w.state(50).unwrap().slot, 50);
+}
