@@ -196,7 +196,26 @@ impl Game {
                 Form::Mesh(mesh, _) => mesh.triangles.len(),
                 Form::Shape(_) => 1,
             };
-            exact(ask, &form, limit).map(|(point, normal, distance, inside)| Found {
+            // Preserve the existing script budget charge and triangle tie order.
+            let mut candidates = Vec::new();
+            let subset = match (ask, &form) {
+                (Ask::Ray { from, dir, .. } | Ask::RayAll { from, dir, .. }, Form::Mesh(_, m)) => {
+                    if let Some(tree) = index.triangle_tree(self, t) {
+                        let inv = [1.0 / dir.x, 1.0 / dir.y, 1.0 / dir.z];
+                        let d = [dir.x, dir.y, dir.z];
+                        let pad = Vec3::splat(1e-5 * (1.0 + from.length() + limit));
+                        tree.visit(&|b| ray_meets(*from, inv, d, limit, &b.transformed(m), pad), &mut |i| {
+                            candidates.push(i)
+                        });
+                        candidates.sort_unstable();
+                        Some(candidates.as_slice())
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            };
+            exact(ask, &form, limit, subset).map(|(point, normal, distance, inside)| Found {
                 id,
                 point,
                 normal,
@@ -277,7 +296,7 @@ impl Game {
 
 /// The answer of one object (its `form`) to `ask`, at most `limit` away:
 /// (point, normal, distance, inside).
-fn exact(ask: &Ask, form: &Form, limit: f32) -> Option<(Vec3, Vec3, f32, bool)> {
+fn exact(ask: &Ask, form: &Form, limit: f32, subset: Option<&[u32]>) -> Option<(Vec3, Vec3, f32, bool)> {
     let tris = |mesh: &crate::mesh::Mesh, m: &crate::math::Mat4| {
         let v: Vec<Vec3> = mesh.vertices.iter().map(|v| m.transform_point(v.pos)).collect();
         mesh.triangles.iter().map(|t| [v[t[0] as usize], v[t[1] as usize], v[t[2] as usize]]).collect::<Vec<_>>()
@@ -287,11 +306,20 @@ fn exact(ask: &Ask, form: &Form, limit: f32) -> Option<(Vec3, Vec3, f32, bool)> 
         Form::Shape(_) => shape().map(|t| (t, None)),
         Form::Mesh(mesh, m) => {
             let mut best: Option<(Touch, Option<[Vec3; 3]>)> = None;
-            for tri in tris(mesh, m) {
+            let mut check = |tri| {
                 if let Some(t) = hit(&tri) {
                     if best.map_or(true, |(b, _)| t.t < b.t) {
                         best = Some((t, Some(tri)));
                     }
+                }
+            };
+            if let Some(ids) = subset {
+                for &id in ids {
+                    check(mesh.triangles[id as usize].map(|i| m.transform_point(mesh.vertices[i as usize].pos)));
+                }
+            } else {
+                for tri in tris(mesh, m) {
+                    check(tri);
                 }
             }
             best

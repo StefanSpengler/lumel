@@ -281,6 +281,9 @@ impl Game {
         if programs.is_empty() {
             return;
         }
+        if self.queries.is_none() && programs.iter().any(|(_, _, p)| p.asks_world()) {
+            self.queries = Some(Box::new(super::query_index::Index::new(self)));
+        }
         let files: Vec<File> =
             programs.into_iter().map(|(path, full, p)| File { path, full, program: Rc::new(p) }).collect();
         let index = |path: &str| files.iter().position(|f| f.path == path).map(|i| i as u16);
