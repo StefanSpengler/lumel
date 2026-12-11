@@ -85,6 +85,10 @@ pub(super) struct Index {
     /// Slots of physics bodies (always in the moving tree).
     bodies: Vec<u32>,
     moving: Bvh,
+    // Small edits override leaves until a structural rebuild pays off.
+    patches: std::collections::BTreeMap<u32, Option<Aabb>>,
+    dirty: Vec<u32>,
+    moved_bodies: bool,
     /// Bumped by every change; the moving tree is for `built`.
     version: u64,
     built: Option<u64>,
@@ -142,6 +146,9 @@ impl Index {
             moved: Vec::new(),
             bodies,
             moving: Bvh::new(Vec::new()),
+            patches: Default::default(),
+            dirty: Vec::new(),
+            moved_bodies: false,
             version: 0,
             built: None,
             triangles: (0..kinds.len()).map(|_| Default::default()).collect(),
@@ -162,12 +169,16 @@ impl Index {
         } else if !self.marked[i] {
             self.moved.push(slot);
         }
+        if self.dirty.len() <= 128 {
+            self.dirty.push(slot);
+        }
         self.marked[i] = true;
         self.version += 1;
     }
 
     /// The physics bodies moved.
     pub(super) fn bodies_moved(&mut self) {
+        self.moved_bodies = true;
         self.version += 1;
     }
 
@@ -183,6 +194,20 @@ impl Index {
         }
         let time = game.rules.time;
         let live = |&slot: &u32| Some((slot, reach_of(game.slots.get(slot as usize)?.thing.as_ref()?, time)?));
+        if self.built.is_some()
+            && !self.moved_bodies
+            && self.patches.len() + self.dirty.len() <= 128
+            && self.moved.len() + self.bodies.len() >= 256
+        {
+            for slot in self.dirty.drain(..) {
+                self.patches.insert(slot, live(&slot).map(|(_, b)| b));
+            }
+            self.built = Some(self.version);
+            return;
+        }
+        self.patches.clear();
+        self.dirty.clear();
+        self.moved_bodies = false;
         let boxes: Vec<(u32, Aabb)> = self.moved.iter().chain(&self.bodies).filter_map(live).collect();
         let mut boxes = boxes;
         boxes.sort_unstable_by_key(|(slot, _)| *slot);
@@ -200,7 +225,16 @@ impl Index {
                 visit(slot);
             }
         });
-        self.moving.visit(reaches, visit);
+        self.moving.visit(reaches, &mut |slot| {
+            if !self.patches.contains_key(&slot) {
+                visit(slot);
+            }
+        });
+        for (&slot, b) in &self.patches {
+            if b.as_ref().is_some_and(reaches) {
+                visit(slot);
+            }
+        }
     }
 
     /// What `t` answers questions as at `time`.

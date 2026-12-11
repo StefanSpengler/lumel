@@ -198,22 +198,53 @@ impl Game {
             };
             // Preserve the existing script budget charge and triangle tie order.
             let mut candidates = Vec::new();
-            let subset = match (ask, &form) {
-                (Ask::Ray { from, dir, .. } | Ask::RayAll { from, dir, .. }, Form::Mesh(_, m)) => {
-                    if let Some(tree) = index.triangle_tree(self, t) {
-                        let inv = [1.0 / dir.x, 1.0 / dir.y, 1.0 / dir.z];
-                        let d = [dir.x, dir.y, dir.z];
-                        let pad = Vec3::splat(1e-5 * (1.0 + from.length() + limit));
-                        tree.visit(&|b| ray_meets(*from, inv, d, limit, &b.transformed(m), pad), &mut |i| {
-                            candidates.push(i)
-                        });
-                        candidates.sort_unstable();
-                        Some(candidates.as_slice())
-                    } else {
-                        None
+            let subset = if let Form::Mesh(_, m) = &form {
+                if let Some(tree) = index.triangle_tree(self, t) {
+                    let reaches = |b: &Aabb| {
+                        let b = b.transformed(m);
+                        match *ask {
+                            Ask::Ray { from, dir, .. }
+                            | Ask::RayAll { from, dir, .. }
+                            | Ask::Ball { from, dir, .. }
+                            | Ask::Box { from, dir, .. } => {
+                                let grow = match *ask {
+                                    Ask::Ball { radius, .. } => Vec3::splat(radius),
+                                    Ask::Box { half, .. } => half,
+                                    _ => Vec3::ZERO,
+                                };
+                                let pad = Vec3::splat(1e-5 * (1.0 + from.length() + limit + grow.length()));
+                                ray_meets(
+                                    from,
+                                    [1.0 / dir.x, 1.0 / dir.y, 1.0 / dir.z],
+                                    [dir.x, dir.y, dir.z],
+                                    limit,
+                                    &b,
+                                    grow + pad,
+                                )
+                            }
+                            _ => {
+                                let (p, r) = match *ask {
+                                    Ask::OverlapBox { center, half } => (center, half),
+                                    Ask::OverlapBall { center, radius } => (center, Vec3::splat(radius)),
+                                    Ask::Nearest { point, max } => (point, Vec3::splat(max)),
+                                    _ => unreachable!(),
+                                };
+                                let r = r + Vec3::splat(1e-5 * (1.0 + p.length() + r.length()));
+                                crate::collision::boxes_meet(&b, &Aabb::new(p - r, p + r))
+                            }
+                        }
+                    };
+                    tree.visit(&reaches, &mut |i| candidates.push(i));
+                    if candidates.is_empty() {
+                        return None;
                     }
+                    candidates.sort_unstable();
+                    Some(candidates.as_slice())
+                } else {
+                    None
                 }
-                _ => None,
+            } else {
+                None
             };
             exact(ask, &form, limit, subset).map(|(point, normal, distance, inside)| Found {
                 id,
@@ -329,6 +360,18 @@ fn exact(ask: &Ask, form: &Form, limit: f32, subset: Option<&[u32]>) -> Option<(
         match form {
             Form::Shape(s) => closest_on_shape(p, s),
             Form::Mesh(mesh, m) => {
+                if let Some(ids) = subset {
+                    return ids
+                        .iter()
+                        .map(|&i| {
+                            closest_on_triangle(
+                                p,
+                                mesh.triangles[i as usize].map(|j| m.transform_point(mesh.vertices[j as usize].pos)),
+                            )
+                        })
+                        .min_by(|a, b| (*a - p).length().total_cmp(&(*b - p).length()))
+                        .expect("nonempty candidates");
+                }
                 let points = tris(mesh, m).into_iter().map(|t| closest_on_triangle(p, t));
                 points.min_by(|a, b| (*a - p).length().total_cmp(&(*b - p).length())).unwrap_or(p)
             }

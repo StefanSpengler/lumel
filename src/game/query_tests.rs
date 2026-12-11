@@ -270,3 +270,55 @@ fn detailed_grid_rays_keep_edge_hits_and_script_charge() {
         assert_eq!(hit.tested, 32768);
     }
 }
+
+#[test]
+fn accelerated_mesh_casts_and_proximity_keep_hits_and_misses() {
+    let mut game = world("object ground\n  shape grid 64 128\n  solid off\n  at 0 3 0\n");
+    let from = v(1.25, 8.0, -4.25);
+    for dir in [-Vec3::UP, Vec3::UP] {
+        for ask in
+            [Ask::Ball { from, dir, radius: 0.5, max: 10.0 }, Ask::Box { from, dir, half: Vec3::splat(0.5), max: 10.0 }]
+        {
+            let hits = game.ask(&ask, &Filter::default()).unwrap().found;
+            assert_eq!(hits.len(), usize::from(dir.y < 0.0));
+            if let Some(hit) = hits.first() {
+                assert!((hit.distance - 4.5).abs() < 0.001);
+            }
+        }
+    }
+    for center in [from, v(1.25, 3.2, -4.25)] {
+        for ask in [
+            Ask::OverlapBall { center, radius: 0.5 },
+            Ask::OverlapBox { center, half: Vec3::splat(0.5) },
+            Ask::Nearest { point: center, max: 0.5 },
+        ] {
+            assert_eq!(game.ask(&ask, &Filter::default()).unwrap().found.len(), usize::from(center.y < 4.0));
+        }
+    }
+}
+
+#[test]
+fn moving_tree_overrides_drop_stale_hits() {
+    let mut text = String::new();
+    for i in 0..1200 {
+        text.push_str(&format!("object b{i}\n  shape box\n  at {i} 0 0\n"));
+    }
+    let mut g = world(&text);
+    let at = |x| Ask::OverlapBall { center: v(x, 0.0, 0.0), radius: 0.1 };
+    let f = Filter::default();
+    g.ask(&at(0.0), &f).unwrap();
+    let shift = |g: &mut Game, i: usize, x| {
+        let id = g.find(&format!("b{i}")).unwrap();
+        g.set_property(id, ObjectValue::At, Value::numbers(&[x, 0.0, 0.0]), 0.0, Ease::Linear).unwrap();
+    };
+    for i in 0..260 {
+        shift(&mut g, i, -1000.0 - i as f32);
+    }
+    assert_eq!(g.ask(&at(-1000.0), &f).unwrap().found.len(), 1);
+    shift(&mut g, 0, -2000.0);
+    assert!(g.ask(&at(-1000.0), &f).unwrap().found.is_empty());
+    assert_eq!(g.ask(&at(-2000.0), &f).unwrap().found.len(), 1);
+    let id = g.find("b0").unwrap();
+    assert!(g.remove(id));
+    assert!(g.ask(&at(-2000.0), &f).unwrap().found.is_empty());
+}
