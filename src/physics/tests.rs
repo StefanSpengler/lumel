@@ -321,3 +321,54 @@ fn sparse_appends_replacements_and_batch_wakes_keep_slot_order() {
     assert!(w.state(11).is_none());
     assert_eq!(w.state(50).unwrap().slot, 50);
 }
+
+#[test]
+fn batch_removal_matches_individual_removal() {
+    let mut batch = tower(10);
+    let mut one = tower(10);
+    let gone = [1, 3, 7];
+    for slot in gone {
+        one.forget(slot);
+    }
+    assert!(batch.forget_many(&gone.into_iter().collect()));
+    assert_eq!(batch.state_hash(), one.state_hash());
+    for i in 0..11 {
+        assert_eq!(batch.state(i), one.state(i));
+    }
+}
+
+#[test]
+fn many_moving_solids_wake_only_nearby_sleepers() {
+    struct Movers;
+    impl Statics for Movers {
+        fn near(&self, _: &Aabb, out: &mut Vec<u32>) {
+            out.clear();
+        }
+        fn shape(&self, _: u32) -> Option<Shape> {
+            None
+        }
+        fn surface(&self, _: u32) -> (f32, f32) {
+            (0.0, 0.0)
+        }
+        fn velocity(&self, _: u32, _: Vec3) -> Vec3 {
+            Vec3::ZERO
+        }
+        fn moving(&self, out: &mut Vec<Aabb>) {
+            for i in 0..16 {
+                let p = Vec3::new(i as f32 * 4.0, 0.0, 0.0);
+                out.push(Aabb::new(p - Vec3::splat(0.5), p + Vec3::splat(0.5)));
+            }
+        }
+    }
+    let mut w = World::new();
+    for i in 0..64 {
+        w.add(i, &cube(Vec3::new(i as f32 * 2.0, 0.0, 0.0), 0.25));
+        let b = &mut w.bodies[i as usize];
+        b.awake = false;
+        b.group = i;
+    }
+    w.step(DT, &Movers, None);
+    for s in w.states() {
+        assert_eq!(s.awake, s.slot < 32 && s.slot % 2 == 0);
+    }
+}

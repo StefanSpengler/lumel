@@ -277,6 +277,27 @@ impl World {
         }
     }
 
+    /// Remove one destruction batch after its events have all run.
+    pub(crate) fn forget_many(&mut self, gone: &std::collections::HashSet<u32>) -> bool {
+        let mut groups = Vec::new();
+        for c in &self.contacts {
+            for (a, b) in [(c.a, c.b), (c.b, c.a)] {
+                if gone.contains(&a) {
+                    groups.extend(self.body(b).filter(|b| !b.awake).map(|b| b.group));
+                }
+            }
+        }
+        self.wake_groups(&groups);
+        self.contacts.retain(|c| !gone.contains(&c.a) && !gone.contains(&c.b));
+        let old = self.bodies.len();
+        self.bodies.retain(|b| !gone.contains(&b.slot));
+        if self.bodies.len() == old {
+            return false;
+        }
+        self.reindex();
+        true
+    }
+
     /// Wakes every sleeping body whose box meets `area` (and all it sleeps with).
     pub fn wake_where(&mut self, area: &Aabb) {
         let groups: Vec<u32> = self

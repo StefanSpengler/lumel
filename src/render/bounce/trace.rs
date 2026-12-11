@@ -94,6 +94,7 @@ pub struct Light<'a> {
     pub env: &'a Environment,
     pub sky: &'a SkyLight,
     pub lamps: &'a [Lamp],
+    pub lamp_tree: Option<&'a crate::collision::Bvh>,
     /// The volume as it was, when light bounces again; `None`: hits get the plain sky light.
     pub before: Option<&'a Volume>,
     pub dirs: &'a [Vec3],
@@ -113,7 +114,7 @@ impl Light<'_> {
     }
 
     /// The light on a surface at `p` facing `n`, that its diffuse color sends back.
-    fn on_surface(&self, world: &World, p: Vec3, n: Vec3) -> Vec3 {
+    fn on_surface(&self, world: &World, p: Vec3, n: Vec3, ids: &mut Vec<u32>) -> Vec3 {
         let env = self.env;
         let lift = p + n * (1e-3 + p.length() * 1e-5);
         let mut light = Vec3::ZERO;
@@ -121,7 +122,14 @@ impl Light<'_> {
         if nol > 0.0 && env.sun_color != Vec3::ZERO && !(env.sun_shadows && world.blocked(lift, env.sun_dir, FAR)) {
             light += env.sun_color * nol;
         }
-        for lamp in self.lamps {
+        if let Some(tree) = self.lamp_tree {
+            ids.clear();
+            tree.visit(&|b| b.contains(p), &mut |i| ids.push(i));
+            ids.sort_unstable(); // preserve light accumulation order
+        }
+        let indexed = self.lamp_tree.is_some();
+        for i in 0..if indexed { ids.len() } else { self.lamps.len() } {
+            let lamp = &self.lamps[if indexed { ids[i] as usize } else { i }];
             let to = lamp.at - p;
             let d2 = to.dot(to);
             if d2 * lamp.inv_range2 >= 1.0 {
@@ -155,6 +163,7 @@ pub fn probe(world: &World, light: &Light, layout: &Layout, index: usize) -> ([f
     let intensity = env.bounce.intensity;
     let mut sums = [[0.0f64; 3]; 9];
     let mut dist = Vec::with_capacity(light.dirs.len());
+    let mut ids = Vec::new();
     let mut back = 0usize;
     for &d in light.dirs {
         let (radiance, t) = match world.nearest(at, d, FAR) {
@@ -165,7 +174,10 @@ pub fn probe(world: &World, light: &Light, layout: &Layout, index: usize) -> ([f
             }
             Some(h) => {
                 let p = at + d * h.t;
-                ((h.glow + h.albedo * light.on_surface(world, p, h.normal)) * intensity, h.t.min(layout.reach))
+                (
+                    (h.glow + h.albedo * light.on_surface(world, p, h.normal, &mut ids)) * intensity,
+                    h.t.min(layout.reach),
+                )
             }
         };
         dist.push(t);

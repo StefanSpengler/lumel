@@ -153,7 +153,7 @@ impl Game {
             }
         }
         self.physics = Some(Box::new(bodies));
-        self.update_body_boxes();
+        self.update_body_boxes(false);
     }
 
     /// Sets what pulls the bodies and how hard the walking player pushes them.
@@ -172,7 +172,7 @@ impl Game {
         if let Some(reach) = reach {
             bodies.world.wake_where(&reach);
         }
-        self.update_body_boxes();
+        self.update_body_boxes(false);
     }
 
     /// Whether the object in `slot` is a physics body.
@@ -196,7 +196,7 @@ impl Game {
         bodies.world.add(slot, &d);
         let object = thing.object.as_mut().expect("a body has an object");
         place(object, offset, (d.center, d.turn), (d.center, d.turn), 0.0, 1.0);
-        self.update_body_boxes();
+        self.update_body_boxes(false);
     }
 
     /// A command set a physics property of the object in `slot` (its `Thing`
@@ -245,6 +245,19 @@ impl Game {
     }
 
     /// The object in `slot` is gone (what it touched wakes up).
+    pub(super) fn physics_removed_batch(&mut self, slots: &[u32]) {
+        if let [slot] = slots {
+            return self.physics_removed(*slot);
+        }
+        let Some(b) = self.physics.as_mut() else { return };
+        let gone: std::collections::HashSet<_> = slots.iter().copied().collect();
+        b.movers.retain(|s| !gone.contains(s));
+        b.moved.retain(|s| !gone.contains(s));
+        if b.world.forget_many(&gone) {
+            self.update_body_boxes(false);
+        }
+    }
+
     pub(super) fn physics_removed(&mut self, slot: u32) {
         let Some(b) = self.physics.as_mut() else { return };
         let body = b.world.is_body(slot);
@@ -252,7 +265,7 @@ impl Game {
         b.movers.retain(|&s| s != slot);
         b.moved.retain(|&s| s != slot);
         if body {
-            self.update_body_boxes();
+            self.update_body_boxes(false);
         }
     }
 
@@ -288,12 +301,12 @@ impl Game {
         let moved = !bodies.moved.is_empty();
         self.physics = Some(bodies);
         if moved {
-            self.update_body_boxes();
+            self.update_body_boxes(true);
         }
     }
 
     /// Tells the walking body's broadphase where the solid bodies are now.
-    fn update_body_boxes(&mut self) {
+    fn update_body_boxes(&mut self, step: bool) {
         let Some(b) = &self.physics else { return };
         let mut list = self.solids.take_bodies();
         for st in b.world.states() {
@@ -304,7 +317,13 @@ impl Game {
         }
         self.solids.set_bodies(list);
         if let Some(index) = self.queries.as_mut() {
-            index.bodies_moved();
+            if step && b.moved.len() <= 128 {
+                for &slot in &b.moved {
+                    index.changed(slot, true);
+                }
+            } else {
+                index.bodies_moved();
+            }
         }
     }
 
