@@ -326,7 +326,7 @@ impl Accel {
             let Some(m) = m else { continue };
             let mode = match &mut self.blas[i] {
                 None => Mode::Fresh,
-                Some(b) if reposed.contains(&i) => {
+                Some(b) if reposed.binary_search(&i).is_ok() => {
                     // Refit while the pose is near the one built from; a full build in the same
                     // buffer every `REBUILD_EVERY` poses (staggered by mesh, so they don't land together).
                     b.poses += 1;

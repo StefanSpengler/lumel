@@ -181,6 +181,7 @@ pub struct Probes {
     /// The next probe to update.
     cursor: usize,
     dirs: Vec<Vec3>,
+    weights: Vec<trace::Weights>,
     /// Counts up whenever the volume's numbers change (cards upload then).
     pub revision: u64,
     /// The probes the latest revision changed (a card one revision behind uploads only these).
@@ -344,6 +345,9 @@ impl Probes {
             return;
         }
         let threads = threads.max(1);
+        if self.weights.first().map(|w| w.rays) != Some(self.dirs.len()) {
+            self.weights = trace::weights(&self.dirs);
+        }
         self.world.update(scene, time, threads);
         let lamps = placed_lamps(scene, time);
         let layout = self.volume.as_ref().expect("a plan with work has a volume").layout;
@@ -353,7 +357,14 @@ impl Probes {
                 let all: Vec<usize> = (0..count).collect();
                 for pass in 0..passes {
                     let before = self.volume.as_ref().filter(|_| pass > 0);
-                    let light = trace::Light { env: &scene.env, sky, lamps: &lamps, before, dirs: &self.dirs };
+                    let light = trace::Light {
+                        env: &scene.env,
+                        sky,
+                        lamps: &lamps,
+                        before,
+                        dirs: &self.dirs,
+                        weights: &self.weights,
+                    };
                     let (light_out, depth) = traced(&self.world, &light, &layout, &all, threads);
                     self.volume = Some(Volume::new(layout, light_out, depth));
                     self.traced += count;
@@ -362,7 +373,14 @@ impl Probes {
             Plan::Slice { first, count: n, bounce_again } => {
                 let picked: Vec<usize> = (0..n).map(|k| (first + k) % count).collect();
                 let before = self.volume.as_ref().filter(|_| bounce_again);
-                let light = trace::Light { env: &scene.env, sky, lamps: &lamps, before, dirs: &self.dirs };
+                let light = trace::Light {
+                    env: &scene.env,
+                    sky,
+                    lamps: &lamps,
+                    before,
+                    dirs: &self.dirs,
+                    weights: &self.weights,
+                };
                 let (light_out, depth) = traced(&self.world, &light, &layout, &picked, threads);
                 self.traced += n;
                 let volume = self.volume.as_mut().expect("checked above");

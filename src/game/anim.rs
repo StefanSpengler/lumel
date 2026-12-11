@@ -133,7 +133,7 @@ impl Game {
             };
             let palette = a.player.pose(&rigged.rig);
             posed.push((self.scene.parts_of(own).to_vec(), rigged.skins, palette));
-            a.posed = Some(a.player.clips.clone());
+            a.posed.get_or_insert_with(Vec::new).clone_from(&a.player.clips);
         }
         let poses: Vec<_> = posed
             .iter()

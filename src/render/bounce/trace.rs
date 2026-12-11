@@ -57,6 +57,38 @@ pub fn sky_radiance(sh: &[Vec3; 9], d: Vec3) -> Vec3 {
     e.max(Vec3::ZERO)
 }
 
+// Only ray count determines the Fibonacci directions. Preserve ray order
+// within each texel so the two distance moments round exactly as before.
+pub struct Weights {
+    pub rays: usize,
+    positive: Vec<(usize, f32)>,
+    nearest: usize,
+    sum: f32,
+}
+
+pub fn weights(dirs: &[Vec3]) -> Vec<Weights> {
+    (0..OCT * OCT)
+        .map(|i| {
+            let c = texel_direction(i);
+            let mut row = Weights { rays: dirs.len(), positive: Vec::new(), nearest: 0, sum: 0.0 };
+            let mut best = f32::NEG_INFINITY;
+            for (k, &d) in dirs.iter().enumerate() {
+                let cos = c.dot(d);
+                if cos > best {
+                    best = cos;
+                    row.nearest = k;
+                }
+                if cos > 0.0 {
+                    let w = cos.powi(SHARPNESS);
+                    row.sum += w;
+                    row.positive.push((k, w));
+                }
+            }
+            row
+        })
+        .collect()
+}
+
 /// What lights a ray's end.
 pub struct Light<'a> {
     pub env: &'a Environment,
@@ -65,6 +97,7 @@ pub struct Light<'a> {
     /// The volume as it was, when light bounces again; `None`: hits get the plain sky light.
     pub before: Option<&'a Volume>,
     pub dirs: &'a [Vec3],
+    pub weights: &'a [Weights],
 }
 
 impl Light<'_> {
@@ -155,23 +188,15 @@ pub fn probe(world: &World, light: &Light, layout: &Layout, index: usize) -> ([f
     }
     out[27] = if (back as f32) < INSIDE * light.dirs.len() as f32 { 1.0 } else { 0.0 };
     let mut depth = [[0.0f32; 2]; OCT * OCT];
-    for (i, texel) in depth.iter_mut().enumerate() {
-        let c = texel_direction(i);
-        let (mut w_sum, mut m, mut m2) = (0.0f32, 0.0f32, 0.0f32);
-        let mut nearest = (f32::NEG_INFINITY, 0.0f32);
-        for (&d, &t) in light.dirs.iter().zip(&dist) {
-            let cos = c.dot(d);
-            if cos > nearest.0 {
-                nearest = (cos, t);
-            }
-            if cos > 0.0 {
-                let w = cos.powi(SHARPNESS);
-                w_sum += w;
-                m += w * t;
-                m2 += w * t * t;
-            }
+    for (texel, row) in depth.iter_mut().zip(light.weights) {
+        let (mut m, mut m2) = (0.0, 0.0);
+        for &(i, w) in &row.positive {
+            let t = dist[i];
+            m += w * t;
+            m2 += w * t * t;
         }
-        *texel = if w_sum > 1e-6 { [m / w_sum, m2 / w_sum] } else { [nearest.1, nearest.1 * nearest.1] };
+        let t = dist[row.nearest];
+        *texel = if row.sum > 1e-6 { [m / row.sum, m2 / row.sum] } else { [t, t * t] };
     }
     (out, depth)
 }
