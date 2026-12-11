@@ -1040,6 +1040,14 @@ impl Game {
 
     /// Removes the object `id` names; false if it was gone already.
     pub fn remove(&mut self, id: ObjectId) -> bool {
+        if !self.remove_slot(id) {
+            return false;
+        }
+        self.physics_removed(id.index);
+        true
+    }
+
+    fn remove_slot(&mut self, id: ObjectId) -> bool {
         if self.get(id).is_none() {
             return false;
         }
@@ -1060,7 +1068,6 @@ impl Game {
         if let Ok(at) = self.active.binary_search(&id.index) {
             self.active.remove(at);
         }
-        self.physics_removed(id.index);
         self.walker_removed(id.index);
         self.pending.push(id.index);
         true

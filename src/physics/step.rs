@@ -46,8 +46,24 @@ pub(super) fn run(w: &mut World, dt: f32, statics: &dyn Statics, player: Option<
     let mut s = std::mem::take(&mut w.scratch);
     s.movers.clear();
     statics.moving(&mut s.movers);
-    for area in &s.movers {
-        w.wake_where(area);
+    if s.movers.len() >= 16 && w.bodies.len() >= 64 {
+        // Index the smaller-lived mover bounds once. Each sleeper needs
+        // just one overlapping mover to wake its entire group.
+        let tree = crate::collision::Bvh::new(s.movers.iter().enumerate().map(|(i, b)| (i as u32, *b)).collect());
+        let mut groups = Vec::new();
+        for b in w.bodies.iter().filter(|b| !b.awake) {
+            let area = b.bounds();
+            let hit = std::cell::Cell::new(false);
+            tree.visit(&|a| !hit.get() && crate::collision::boxes_meet(a, &area), &mut |_| hit.set(true));
+            if hit.get() {
+                groups.push(b.group);
+            }
+        }
+        w.wake_groups(&groups);
+    } else {
+        for area in &s.movers {
+            w.wake_where(area);
+        }
     }
     if let Some(p) = player.filter(|p| p.velocity != Vec3::ZERO) {
         w.wake_where(&grown(p.capsule.bounds(), SPECULATIVE));

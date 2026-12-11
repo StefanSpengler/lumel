@@ -300,6 +300,7 @@ impl Game {
                 self.drain();
             }
             let mut unlinked = false;
+            let mut removed = Vec::new();
             for (id, _, _, said) in std::mem::take(&mut batch) {
                 let Some(t) = self.get(id) else { continue };
                 unlinked |= t.link.is_some();
@@ -309,10 +310,15 @@ impl Game {
                 }
                 // The ID is this slot's thing now: what the body stood on is gone,
                 // and the slot may hold something else from the next copy on.
-                if self.remove(id) && player.walker.standing_on == Some(id.index) {
+                if !self.remove_slot(id) {
+                    continue;
+                }
+                removed.push(id.index);
+                if player.walker.standing_on == Some(id.index) {
                     (player.walker.standing_on, player.walker.on_ground) = (None, false);
                 }
             }
+            self.physics_removed_batch(&removed);
             if unlinked {
                 self.order_links();
             }
@@ -322,20 +328,25 @@ impl Game {
     /// `batch` with everything attached to its objects after them (parents first), each once.
     fn with_children(&self, batch: Vec<Doomed>) -> Vec<Doomed> {
         let mut out: Vec<Doomed> = Vec::with_capacity(batch.len());
+        let mut positions = std::collections::HashMap::with_capacity(batch.len());
+        let key = |id: ObjectId| (id.index, id.generation);
         for item in batch {
-            if !out.iter().any(|o| o.0 == item.0) {
+            positions.entry(key(item.0)).or_insert_with(|| {
                 out.push(item);
-            }
+                out.len() - 1
+            });
         }
         // Linked slots are parents first, so one pass finds grandchildren too.
         for &slot in &self.rules.linked {
             let Some(t) = self.slots[slot as usize].thing.as_ref() else { continue };
             let id = ObjectId { index: slot, generation: self.slots[slot as usize].generation };
             let parent = t.link.as_ref().expect("linked").parent;
-            if let Some(&(_, cause, depth, said)) = out.iter().find(|o| o.0 == parent) {
-                if !out.iter().any(|o| o.0 == id) {
+            if let Some(&i) = positions.get(&key(parent)) {
+                let (_, cause, depth, said) = out[i];
+                positions.entry(key(id)).or_insert_with(|| {
                     out.push((id, cause, depth, said));
-                }
+                    out.len() - 1
+                });
             }
         }
         out
