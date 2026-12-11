@@ -10,6 +10,7 @@ mod broken;
 mod old_decode;
 mod old_inflate;
 mod same;
+#[cfg(windows)]
 mod speed;
 
 /// A picture with smooth parts, hard edges and noise.

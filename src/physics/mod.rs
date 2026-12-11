@@ -246,6 +246,14 @@ impl World {
 
     /// Adds a body for the object in `slot` (replacing one there), awake.
     pub fn add(&mut self, slot: u32, desc: &Desc) {
+        // Scene load visits slots in order. With no contacts there's nothing
+        // to forget and no earlier index changes when we append.
+        if self.contacts.is_empty() && self.bodies.last().map_or(true, |b| b.slot < slot) {
+            self.index.resize(slot as usize + 1, u32::MAX);
+            self.index[slot as usize] = self.bodies.len() as u32;
+            self.bodies.push(Body::new(slot, desc));
+            return;
+        }
         self.forget(slot);
         let at = self.bodies.partition_point(|b| b.slot < slot);
         self.bodies.insert(at, Body::new(slot, desc));
@@ -261,9 +269,7 @@ impl World {
                 groups.extend(self.body(s).filter(|b| !b.awake).map(|b| b.group));
             }
         }
-        for g in groups {
-            self.wake_group(g);
-        }
+        self.wake_groups(&groups);
         self.contacts.retain(|c| c.a != slot && c.b != slot);
         if let Some(i) = self.find(slot) {
             self.bodies.remove(i);
@@ -279,9 +285,7 @@ impl World {
             .filter(|b| !b.awake && crate::collision::boxes_meet(&b.bounds(), area))
             .map(|b| b.group)
             .collect();
-        for g in groups {
-            self.wake_group(g);
-        }
+        self.wake_groups(&groups);
     }
 
     /// Sets the body in `slot` moving at `velocity` (m/s), awake with all it
@@ -331,6 +335,24 @@ impl World {
         if !b.awake {
             let group = b.group;
             self.wake_group(group);
+        }
+    }
+
+    /// One scan even when a moving solid reaches a whole pile.
+    fn wake_groups(&mut self, groups: &[u32]) {
+        match groups {
+            [] => return,
+            [one] => return self.wake_group(*one),
+            _ => {}
+        }
+        // Group IDs are slots. A sparse world may have very few bodies
+        // compared with its highest slot, so bound the scratch space.
+        let mut marked = std::collections::HashSet::with_capacity(groups.len());
+        marked.extend(groups.iter().copied());
+        for b in &mut self.bodies {
+            if !b.awake && marked.contains(&b.group) {
+                (b.awake, b.still_for) = (true, 0.0);
+            }
         }
     }
 
