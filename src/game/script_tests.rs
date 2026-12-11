@@ -339,3 +339,30 @@ fn the_same_inputs_give_the_same_run() {
     assert!(logs(&a.0).len() > 5, "{:?}", a.0);
     assert_eq!(a, b);
 }
+
+#[test]
+fn live_name_order_survives_reuse_and_duplicate_destroy() {
+    let mut game = world("indexed-names", "object BoxA\n  shape box\n", &[]);
+    let first = game.find("BOXA").unwrap();
+    let copy = game.get(first).unwrap().clone();
+    let second = game.spawn(copy.clone());
+    assert_eq!(game.find("boxa"), Some(first));
+    assert!(game.remove(first));
+    assert_eq!(game.find("boxa"), Some(second));
+    let next = game.spawn(copy);
+    assert_ne!(next, first);
+    assert_eq!(game.find("boxa"), Some(next));
+    assert!(game.destroy(next));
+    assert!(game.destroy(next));
+    assert_eq!(game.rules.doomed.len(), 1);
+}
+
+#[test]
+fn global_listeners_follow_live_slots() {
+    let scene = "object a\n  shape box\n  script step.script\nobject b\n  shape box\n  script step.script\n";
+    let mut game = world("indexed-events", scene, &[("step.script", "function on_step() print(self.name) end\n")]);
+    let mut p = player();
+    assert_eq!(logs(&run(&mut game, &mut p, &Input::default(), 1)), ["a", "b"]);
+    assert!(game.remove(game.find("a").unwrap()));
+    assert_eq!(logs(&run(&mut game, &mut p, &Input::default(), 1)), ["b"]);
+}

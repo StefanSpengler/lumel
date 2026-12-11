@@ -69,6 +69,8 @@ pub(super) struct Scripts {
     scene: Option<Instance>,
     /// One per object with a script, by slot.
     objects: Vec<Instance>,
+    // Indices into objects, in the same slot order as a full scan.
+    listeners: Option<std::collections::HashMap<String, Vec<usize>>>,
     budget: u64,
     /// What is left of this step's budget.
     left: u64,
@@ -129,6 +131,21 @@ fn compile(path: &str, source: &str) -> Result<Program, String> {
 }
 
 impl Scripts {
+    pub(super) fn invalidate(&mut self) {
+        self.listeners = None;
+    }
+
+    fn index_handlers(&mut self, game: &Game) {
+        self.objects.retain(|s| s.owner.is_some_and(|o| game.get(o).is_some()));
+        let mut listeners = std::collections::HashMap::<String, Vec<usize>>::new();
+        for (i, instance) in self.objects.iter().enumerate() {
+            for (event, _) in &instance.script.program().handlers {
+                listeners.entry(event.clone()).or_default().push(i);
+            }
+        }
+        self.listeners = Some(listeners);
+    }
+
     fn program(&self, file: u16) -> Rc<Program> {
         self.files[file as usize].program.clone()
     }
@@ -201,6 +218,7 @@ impl Scripts {
         let left = self.left;
         let instance = self.start(game, Some(id), file, left);
         self.left -= instance.script.used().min(left);
+        self.invalidate();
         match self.objects.binary_search_by_key(&id.index, |s| s.owner.expect("objects' instances").index) {
             Ok(i) => self.objects[i] = instance, // a removed object's slot, taken again
             Err(i) => self.objects.insert(i, instance),
@@ -230,18 +248,16 @@ impl Scripts {
                 if self.scene.is_some() {
                     self.call(game, None, name, &args, event.other);
                 }
-                let mut dead = false;
-                for i in 0..self.objects.len() {
-                    let owner = self.objects[i].owner.expect("objects' instances");
-                    if game.get(owner).is_none() {
-                        dead = true;
-                    } else {
+                if self.listeners.is_none() {
+                    self.index_handlers(game);
+                }
+                let listeners = self.listeners.take().expect("indexed above");
+                if let Some(indices) = listeners.get(name) {
+                    for &i in indices {
                         self.call(game, Some(i), name, &args, event.other);
                     }
                 }
-                if dead {
-                    self.objects.retain(|s| s.owner.is_some_and(|o| game.get(o).is_some()));
-                }
+                self.listeners = Some(listeners);
             }
         }
     }
@@ -286,7 +302,11 @@ impl Game {
         }
         let files: Vec<File> =
             programs.into_iter().map(|(path, full, p)| File { path, full, program: Rc::new(p) }).collect();
-        let index = |path: &str| files.iter().position(|f| f.path == path).map(|i| i as u16);
+        let mut paths = std::collections::HashMap::with_capacity(files.len());
+        for (i, file) in files.iter().enumerate() {
+            paths.entry(file.path.as_str()).or_insert(i as u16);
+        }
+        let index = |path: &str| paths.get(path).copied();
         let scene_script = scene_file.script.as_ref().and_then(|s| index(&s.value));
         for object in &scene_file.objects {
             let Some(file) = object.script().and_then(index) else { continue };
@@ -296,7 +316,8 @@ impl Game {
         }
         self.mark_felt(&files, scene_script);
         let budget = scene_file.script_budget.as_ref().map_or(DEFAULT_BUDGET, |b| b.value);
-        let mut s = Scripts { files, scene: None, objects: Vec::new(), budget, left: budget, out: false };
+        let mut s =
+            Scripts { files, scene: None, objects: Vec::new(), listeners: None, budget, left: budget, out: false };
         self.rules.listening = true;
         self.listen_for(self.rules.line_events, |e| s.handles(e));
         self.keys_read = s.keys_read();
@@ -451,6 +472,7 @@ impl Game {
             s.files[file].program = program.clone();
             let budget = s.budget;
             let mut count = 0;
+            s.invalidate();
             let instances = s.scene.iter_mut().chain(s.objects.iter_mut());
             for instance in instances.filter(|i| i.file as usize == file) {
                 if instance.owner.is_some_and(|o| self.get(o).is_none()) {
