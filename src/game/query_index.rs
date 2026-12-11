@@ -90,9 +90,35 @@ pub(super) struct Index {
     built: Option<u64>,
     /// Each mesh's kind, by mesh index, as the scene was when the index was made.
     kinds: Vec<Kind>,
+    // Shared by all placements of a mesh. A revised mesh falls back to
+    // the direct path rather than rebuilding a tree every animation step.
+    triangles: Vec<std::sync::OnceLock<([u64; 2], Bvh)>>,
 }
 
 impl Index {
+    pub(super) fn triangle_tree(&self, game: &Game, thing: &Thing) -> Option<&Bvh> {
+        let id = thing.object.as_ref()?.mesh.index();
+        let cache = self.triangles.get(id)?;
+        let rev = game.scene.revisions()[id];
+        let mesh = &game.scene.meshes()[id];
+        if mesh.triangles.len() < 256 || rev[0] != rev[1] {
+            return None;
+        }
+        let (version, tree) = cache.get_or_init(|| {
+            let boxes = mesh
+                .triangles
+                .iter()
+                .enumerate()
+                .map(|(i, t)| {
+                    let points = t.map(|k| mesh.vertices[k as usize].pos);
+                    (i as u32, Aabb::around(points).expect("three vertices"))
+                })
+                .collect();
+            (rev, Bvh::new(boxes))
+        });
+        (*version == rev).then_some(tree)
+    }
+
     /// The index of the world as it is now.
     pub(super) fn new(game: &Game) -> Index {
         let mut still = Vec::new();
@@ -108,7 +134,7 @@ impl Index {
         for &slot in &bodies {
             marked[slot as usize] = true;
         }
-        let kinds = game.scene.meshes().iter().map(kind).collect();
+        let kinds: Vec<_> = game.scene.meshes().iter().map(kind).collect();
         Index {
             still_count: still.len(),
             still: Bvh::new(still),
@@ -118,6 +144,7 @@ impl Index {
             moving: Bvh::new(Vec::new()),
             version: 0,
             built: None,
+            triangles: (0..kinds.len()).map(|_| Default::default()).collect(),
             kinds,
         }
     }

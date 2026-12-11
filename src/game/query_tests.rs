@@ -260,3 +260,13 @@ fn many_moves_rebuild_the_index_and_still_answer_right() {
     assert_eq!(hits(&mut game, up(101.0), &none), ["o50"]);
     assert_eq!(hits(&mut game, up(500.0), &none), ["o250"]);
 }
+
+#[test]
+fn detailed_grid_rays_keep_edge_hits_and_script_charge() {
+    let mut game = world("object ground\n  shape grid 64 128\n  solid off\n  at 0 3 0\n");
+    for x in [-64.0, -0.5, 0.0, 0.125, 64.0] {
+        let hit = game.ask(&ray(v(x, 10.0, x), -Vec3::UP), &Filter::default()).unwrap();
+        assert_eq!(hit.found[0].point, v(x, 3.0, x));
+        assert_eq!(hit.tested, 32768);
+    }
+}

@@ -105,6 +105,16 @@ pub struct Program {
 }
 
 impl Program {
+    pub(crate) fn asks_world(&self) -> bool {
+        self.protos.iter().flat_map(|p| &p.code).any(|op| match op {
+            Op::Builtin(id, ..) => matches!(
+                super::builtins::get(*id).name,
+                "raycast" | "raycast_all" | "spherecast" | "boxcast" | "overlap_sphere" | "overlap_box" | "nearest"
+            ),
+            _ => false,
+        })
+    }
+
     /// The function that handles `event` (`on_EVENT`), if the script has one.
     pub fn handler(&self, event: &str) -> Option<u16> {
         self.handlers.binary_search_by(|(e, _)| e.as_str().cmp(event)).ok().map(|i| self.handlers[i].1)

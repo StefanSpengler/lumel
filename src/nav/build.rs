@@ -57,10 +57,19 @@ fn top(shape: &Shape, x: f32, z: f32) -> Option<(f32, f32)> {
 }
 
 /// The cells of the column whose centre is (x, z), lowest first, from `shapes`.
-fn column(s: &Settings, walkable: f32, x: f32, z: f32, shapes: &[(u32, Shape)], source: &dyn Source) -> Vec<Cell> {
-    let mut floors: Vec<(f32, u32)> = Vec::new();
-    for (slot, shape) in shapes {
-        let b = shape.bounds();
+fn column(
+    s: &Settings,
+    walkable: f32,
+    x: f32,
+    z: f32,
+    shapes: &[(u32, Shape, Aabb)],
+    source: &dyn Source,
+    scratch: &mut Scratch,
+) {
+    let Scratch { floors, cells } = scratch;
+    floors.clear();
+    cells.clear();
+    for (slot, shape, b) in shapes {
         if x < b.min.x || x > b.max.x || z < b.min.z || z > b.max.z {
             continue;
         }
@@ -70,7 +79,7 @@ fn column(s: &Settings, walkable: f32, x: f32, z: f32, shapes: &[(u32, Shape)], 
     }
     floors.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
     let body = (s.height - s.climb).max(2.0 * s.radius);
-    let mut cells: Vec<Cell> = Vec::new();
+
     // Floors within a centimetre are one floor: the dearest of them decides
     // (one to avoid makes it no cell at all), so a tagged strip laid flush
     // into a floor still counts; between equal costs the later slot owns it
@@ -92,12 +101,17 @@ fn column(s: &Settings, walkable: f32, x: f32, z: f32, shapes: &[(u32, Shape)], 
         i = same + 1;
         let capsule = Capsule::standing(Vec3::new(x, y + s.climb, z), s.radius, body);
         let room = capsule.bounds();
-        let blocked = shapes.iter().any(|(_, sh)| boxes_meet(&sh.bounds(), &room) && overlaps(&capsule, sh));
+        let blocked = shapes.iter().any(|(_, sh, bounds)| boxes_meet(bounds, &room) && overlaps(&capsule, sh));
         if let (false, Some((cost, owner))) = (blocked, owner) {
             cells.push(Cell { y, cost, col: 0, owner });
         }
     }
-    cells
+}
+
+#[derive(Default)]
+struct Scratch {
+    floors: Vec<(f32, u32)>,
+    cells: Vec<Cell>,
 }
 
 impl WalkMap {
@@ -166,6 +180,10 @@ impl WalkMap {
         let s = self.settings;
         let walkable = crate::control::walk::walkable(s.slope);
         let mut shapes = Vec::new();
+        let mut bounded = Vec::new();
+        let mut scratch = Scratch::default();
+        let mut next = Vec::new();
+        let mut starts = vec![0u16; (TILE * TILE + 1) as usize];
         for tz in from.1 / TILE..to.1.div_ceil(TILE) {
             for tx in from.0 / TILE..to.0.div_ceil(TILE) {
                 let x0 = (tx * TILE).max(from.0);
@@ -177,28 +195,29 @@ impl WalkMap {
                 source.near(&Aabb::new(lo - r, hi + r), &mut shapes);
                 let tile = (tz * self.tiles_x + tx) as usize;
                 self.regions.touch((tx, tz), self.tiles_x);
-                let mut columns: Vec<Vec<Cell>> = Vec::with_capacity((TILE * TILE) as usize);
+                bounded.clear();
+                bounded.extend(shapes.iter().map(|&(slot, shape)| (slot, shape, shape.bounds())));
+                next.clear();
                 for local in 0..TILE * TILE {
                     let (x, z) = (tx * TILE + local % TILE, tz * TILE + local / TILE);
-                    let mut cells = if (x0..x1).contains(&x) && (z0..z1).contains(&z) {
+                    let i = local as usize;
+                    starts[i] = next.len() as u16;
+                    if (x0..x1).contains(&x) && (z0..z1).contains(&z) {
                         let p = self.centre((x, z), 0.0);
-                        column(&s, walkable, p.x, p.z, &shapes, source)
+                        column(&s, walkable, p.x, p.z, &bounded, source, &mut scratch);
+                        for c in &mut scratch.cells {
+                            c.col = local as u16;
+                        }
+                        next.extend_from_slice(&scratch.cells);
                     } else {
                         let t = &self.tiles[tile];
-                        t.cells[t.starts[local as usize] as usize..t.starts[local as usize + 1] as usize].to_vec()
-                    };
-                    for c in &mut cells {
-                        c.col = local as u16;
+                        next.extend_from_slice(&t.cells[t.starts[i] as usize..t.starts[i + 1] as usize]);
                     }
-                    columns.push(cells);
                 }
+                starts[(TILE * TILE) as usize] = next.len() as u16;
                 let t = &mut self.tiles[tile];
-                t.cells.clear();
-                for (i, cells) in columns.into_iter().enumerate() {
-                    t.starts[i] = t.cells.len() as u16;
-                    t.cells.extend(cells);
-                }
-                t.starts[(TILE * TILE) as usize] = t.cells.len() as u16;
+                std::mem::swap(&mut t.cells, &mut next);
+                std::mem::swap(&mut t.starts, &mut starts);
             }
         }
     }

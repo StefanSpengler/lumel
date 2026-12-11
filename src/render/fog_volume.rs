@@ -114,11 +114,12 @@ impl FogVolume {
         let per_row = cols * (slices + 1);
         let mut texels = std::mem::take(&mut self.texels);
         texels.resize(per_row * rows, [0.0; 4]);
+        let edges: Vec<_> = (0..=slices).map(|k| slice_depth(k, slices, self.far)).collect();
         let this = &*self;
         let work: Vec<(usize, &mut [[f32; 4]])> = texels.chunks_mut(per_row).enumerate().collect();
         super::parallel::run_each(work, threads, |(row, out)| {
             for (col, column) in out.chunks_mut(slices + 1).enumerate() {
-                this.march(env, &rays, (col, row), &lights, column);
+                this.march(env, &rays, (col, row), &lights, &edges, column);
             }
         });
         self.texels = texels;
@@ -133,6 +134,7 @@ impl FogVolume {
         rays: &RayBasis,
         (col, row): (usize, usize),
         lights: &FogLights,
+        edges: &[f32],
         out: &mut [[f32; 4]],
     ) {
         let d = self.ray(rays, (col, row));
@@ -148,7 +150,7 @@ impl FogVolume {
         let (mut light, mut through) = (Vec3::ZERO, 1.0f32);
         out[0] = [0.0, 0.0, 0.0, 1.0];
         for (k, texel) in out.iter_mut().enumerate().skip(1) {
-            let (z0, z1) = (slice_depth(k - 1, self.slices, self.far), slice_depth(k, self.slices, self.far));
+            let (z0, z1) = (edges[k - 1], edges[k]);
             let dz = (z1 - z0) / n;
             let h = dz * len;
             let (mut seg, mut kept) = (Vec3::ZERO, 1.0f32);

@@ -109,6 +109,7 @@ pub struct Prepared {
     scratch: Vec<Sprite>,
     /// One per chunk of particles made on another core.
     buffers: Vec<Vec<Sprite>>,
+    placed: Vec<(Vec3, Vec3)>,
     /// The rows each sprite can touch in a view `height` tall, so a band
     /// skips the sprites that miss it at once (`draw.rs`).
     rows: Vec<[u32; 2]>,
@@ -156,11 +157,13 @@ impl Prepared {
             let ahead = (time - swarm.time).clamp(0.0, 2.0 * crate::control::STEP);
             let start = self.sprites.len();
             let mut middle = Vec3::ZERO;
+            self.placed.clear();
             for p in &swarm.particles {
-                middle += place(swarm, &frame, p, ahead).0;
+                let pair = place(swarm, &frame, p, ahead);
+                middle += pair.0;
+                self.placed.push(pair);
             }
-            let make = |p: &Particle| {
-                let (at, velocity) = place(swarm, &frame, p, ahead);
+            let make = |(p, &(at, velocity)): (&Particle, &(Vec3, Vec3))| {
                 let u = (p.age + ahead) / p.life;
                 let mut s =
                     sprite((scene, sky), camera, (&view_proj, &projection, lens), size, swarm, (at, velocity), u)?;
@@ -171,7 +174,7 @@ impl Prepared {
                 Some(s)
             };
             if swarm.particles.len() < CHUNK * 2 {
-                self.sprites.extend(swarm.particles.iter().filter_map(make));
+                self.sprites.extend(swarm.particles.iter().zip(&self.placed).filter_map(make));
             } else {
                 // Each particle's sprite depends on it alone: chunks on all cores,
                 // joined in order, into buffers kept from frame to frame.
@@ -179,12 +182,13 @@ impl Prepared {
                 let n = chunks.len();
                 let mut buffers = std::mem::take(&mut self.buffers);
                 buffers.resize_with(buffers.len().max(n), Vec::new);
-                let jobs: Vec<_> = chunks.zip(buffers.drain(..n)).collect();
-                let done = super::parallel::run_each(jobs, super::parallel::default_threads(), |(ps, mut buf)| {
-                    buf.clear();
-                    buf.extend(ps.iter().filter_map(make));
-                    buf
-                });
+                let jobs: Vec<_> = chunks.zip(self.placed.chunks(CHUNK)).zip(buffers.drain(..n)).collect();
+                let done =
+                    super::parallel::run_each(jobs, super::parallel::default_threads(), |((ps, placed), mut buf)| {
+                        buf.clear();
+                        buf.extend(ps.iter().zip(placed).filter_map(make));
+                        buf
+                    });
                 for buf in done {
                     self.sprites.extend_from_slice(&buf);
                     buffers.push(buf);

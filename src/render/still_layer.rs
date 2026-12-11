@@ -80,7 +80,13 @@ pub fn draw<'a>(
         let y1 = y0 + depth.len() / n;
         let mut band = Band::<u32> { width: n, image_height: n, y0, y1, color: None, depth };
         // 1. Back from the layer: the same places in both.
+        // A whole redraw clears each row before using it.
+        let whole = plan.rects.as_slice() == [[0, 0, n, n]];
         for (k, span) in dirty.iter_mut().enumerate() {
+            if whole {
+                *span = (n, 0);
+                continue;
+            }
             let (a, b) = if restore_all { (0, n) } else { *span };
             band.depth[k * n + a..k * n + b].copy_from_slice(&stored[k * n + a..k * n + b]);
             *span = (n, 0);

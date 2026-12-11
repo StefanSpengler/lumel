@@ -80,6 +80,22 @@ pub fn sector_bits(a: f32, b: f32) -> u32 {
     }
 }
 
+// The Bayer turn has just sixteen values. Cache each supported slice count.
+fn direction(slices: u32, i: u32, turn: f32) -> (f32, f32) {
+    let pair = |n: u32, j: u32, t: f32| (std::f32::consts::PI * (j as f32 + t) / n as f32).sin_cos();
+    if slices > 4 {
+        return pair(slices, i, turn);
+    }
+    type Directions = [[[(f32, f32); 16]; 4]; 4];
+    static TABLE: std::sync::OnceLock<Directions> = std::sync::OnceLock::new();
+    let table = TABLE.get_or_init(|| {
+        std::array::from_fn(|n| {
+            std::array::from_fn(|j| std::array::from_fn(|k| pair(n as u32 + 1, j as u32, (k as f32 + 0.5) / 16.0)))
+        })
+    });
+    table[slices as usize - 1][i as usize][(turn * 16.0) as usize]
+}
+
 /// The unblurred occlusion at pixel `(x, y)` of a pane's `depth`: 1 fully
 /// open, lower where the depth around hides the sky (1 where nothing was drawn).
 /// `noise_at` is the pixel of the raw picture the noise pattern turns by (the
@@ -103,8 +119,7 @@ pub fn raw(space: &ScreenSpace, depth: &[f32], (x, y): (usize, usize), noise_at:
     let (slices, steps) = (ao.slices.max(1), ao.steps.max(1));
     let (mut sum, mut weight) = (0.0f32, 0.0f32);
     for i in 0..slices {
-        let angle = std::f32::consts::PI * (i as f32 + turn) / slices as f32;
-        let (sn, cs) = angle.sin_cos();
+        let (sn, cs) = direction(slices, i, turn);
         // On screen (y down) and in view space (y up).
         let along = Vec3::new(cs, -sn, 0.0);
         let t = (along - v * along.dot(v)).normalize();
